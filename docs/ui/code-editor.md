@@ -429,7 +429,12 @@ st.SetDiagnostics(buf.Version(), lsp.Diagnostics())
 ```
 
 - `OnCompletion` / `ShowCompletions` — filters and ranks completions as typing
-  continues; Enter or Tab inserts the selection.
+  continues; Enter or Tab inserts the selection. `OnAcceptCompletion` is told
+  of the one accepted first, with the start of the word typed and the caret:
+  returning true says the app inserted it, as a function's parentheses or a
+  snippet's fields, and the editor only closes the list. `CompletionsOpen`
+  reports whether the list shows, as for keys of the app's that the list would
+  take.
 - `OnHover` / `ShowHover(start, end, text, build)` — triggers after
   `HoverDelay` (600 ms default) or Cmd+K Cmd+I (`NoPointerHover` disables
   pointer hover).
