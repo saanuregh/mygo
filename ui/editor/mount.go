@@ -145,6 +145,10 @@ func (ed *editor) detach() {
 		ed.unwatch = nil
 	}
 	ed.stopBlink()
+	for _, n := range ed.gutterBtns {
+		n.drop()
+	}
+	ed.gutterBtns = nil
 	ed.root, ed.content, ed.overlay, ed.c = ui.Element{}, ui.Element{}, ui.Element{}, nil
 	ed.rows = nil
 }
@@ -378,6 +382,7 @@ func (ed *editor) Place(w, h float32) {
 	}
 	ed.repaintLines = ed.repaintLines[:0]
 	ed.placeElements(w, h)
+	ed.placeGutterButtons()
 	ed.lines.Place(0, 0, w, h)
 	ed.elemBox.Place(0, 0, w, h)
 	ed.content.Place(0, 0, w, h)
@@ -524,6 +529,52 @@ func (ed *editor) makeRow(line int) *rowNode {
 	return r
 }
 
+// placeGutterButtons places the app's buttons on the gutter of the lines
+// in view that no fold hides, a row high, and has RenderGutterButton
+// build them.
+func (ed *editor) placeGutterButtons() {
+	if ed.o.renderGutterButton != nil && len(ed.o.gutterButtons) > 0 {
+		if ed.gutterBtns == nil {
+			ed.gutterBtns = map[int]*elemNode{}
+		}
+		h := &ed.view.heights
+		n := ed.view.text.LineCount()
+		y0, y1 := ed.viewRange()
+		for _, line := range ed.o.gutterButtons {
+			if line < 0 || line >= n {
+				continue
+			}
+			g := h.geometry(line)
+			if g.hidden || g.below <= y0 || g.rows >= y1 {
+				continue
+			}
+			btn := ed.gutterBtns[line]
+			if btn != nil && btn.pass == ed.pass {
+				continue
+			}
+			if btn == nil {
+				btn = newElemNode(ed.owner, func() (el ui.Element) {
+					ed.elemBox.Children(func() {
+						el = ui.Box().Role(ui.RoleButton).Style(style.Cursor(style.CursorPointer)).
+							KeepFocus().OnPointer(func(ui.PointerEvent) {})
+						el.Children(func() { ed.o.renderGutterButton(el, line) })
+					})
+					return el
+				})
+				ed.gutterBtns[line] = btn
+			}
+			btn.pass = ed.pass
+			btn.el.Place(0, float32(g.rows-ed.scrollY), ed.buttonWidth(), ed.view.lineHeight)
+		}
+	}
+	for line, btn := range ed.gutterBtns {
+		if btn.pass != ed.pass {
+			btn.drop()
+			delete(ed.gutterBtns, line)
+		}
+	}
+}
+
 // lineY returns where a line's top shows in the editor: on a whole
 // device pixel, where lines that stay in view as it scrolls replay what
 // they painted, moved.
@@ -635,6 +686,7 @@ func (ed *editor) optionsKey() uint64 {
 	h.color(bs.Active)
 	h.int(o.minDigits)
 	h.f32(o.gutterPad)
+	h.bool(o.gutterButtons != nil)
 	h.int(int(o.wrapIndent))
 	h.bool(o.signs)
 	h.bool(o.diffBase != nil)
