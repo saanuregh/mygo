@@ -866,9 +866,9 @@ func (ed *editor) rowKey(line int, g lineGeometry) uint64 {
 			h.color(b.Color)
 		}
 	}
-	if ed.link[1] > ed.link[0] && ed.link[0] >= a && ed.link[1] <= z {
-		h.int(ed.link[0] - a)
-		h.int(ed.link[1] - a)
+	if la, lz := max(ed.link[0], a), min(ed.link[1], z); lz > la {
+		h.int(la - a)
+		h.int(lz - a)
 	}
 	if ed.o.indentGuides {
 		h.int(ed.lineIndent(line))
@@ -1003,7 +1003,7 @@ func (ed *editor) onHover(in bool) {
 	// The pointer left: the scroll bars' thumbs go, and what rested.
 	ed.pointerIn = false
 	ed.hoverLine = -1
-	ed.link = [2]int{}
+	ed.link, ed.appLink = [2]int{}, false
 	h := &ed.hover
 	h.pending, h.restOff = false, -1
 	if h.shown && h.byPointer && !h.over {
