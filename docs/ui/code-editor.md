@@ -446,6 +446,14 @@ st.SetDiagnostics(buf.Version(), lsp.Diagnostics())
 - `OnDefinition` runs on Cmd+click (or Alt+click when `MultiCursorModifier` is
   `ui.Cmd`) and F12; `NoDefinitionClick` and `NoDefinitionLink` customize link
   behavior.
+- `LinkAt` makes names links while Cmd (Ctrl elsewhere; Alt when
+  `MultiCursorModifier` is `ui.Cmd`) is held: it gives the range of the link
+  holding an offset, as a table's name the app can open, or false. The link
+  under the pointer shows as `OnDefinition`'s does, the pointer a hand over
+  it, and a click on it puts the caret there and calls `OnLink`, rather than
+  starting a selection. Where it gives a link, it takes the place of
+  `OnDefinition`'s, whose word shows only off the app's links;
+  `NoDefinitionClick` and `NoDefinitionLink` leave it be.
 - `ShowPopup(offset, func(panel ui.Element))` opens a focusable panel below
   `offset` (handle keys on `panel.OnKey`); Escape, an outside press, an edit,
   or `ClosePopup` closes it and returns focus to the editor.
