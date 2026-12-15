@@ -211,6 +211,22 @@ st.OnInput = func(ev editor.InputEvent) bool {
   `GutterDigits` (3 when zero), `GutterPadding` (the space between the
   gutter and the text: 4 DIPs with a gutter and 8 without when zero, none
   when negative), `GutterMarks`, and `OnGutterClick`.
+- `GutterButtons` puts a button at the gutter's left edge on each of these
+  lines, a row high, which `RenderGutterButton` styles and fills: its
+  icon, label, tooltip and click handler. Only lines in view that no fold
+  hides have one, and a click on it is the button's, not a selection of
+  the line. The gutter keeps room for them while the list is not nil,
+  even empty, so that the text does not move as buttons come and go.
+
+  ```go
+  st.GutterButtons = app.statementLines()
+  st.RenderGutterButton = func(button ui.Element, line int) {
+  	button.Label("Run").Tooltip("Run the statement").
+  		Style(s.Align(s.Center), s.Justify(s.Center)).
+  		OnClick(func() { app.run(line) })
+  	ui.Text("▶").Style(s.TextColor(s.Palette.Accent))
+  }
+  ```
 - In `View`, `Theme.ActiveLineGutter` fills the gutter on lines with a caret,
   including wrapped rows. `DiffView` uses its diff gutter styling even when
   `DiffState.Editable` is enabled. `Theme.GutterBorder` draws a separator

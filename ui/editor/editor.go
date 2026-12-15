@@ -65,14 +65,16 @@ type options struct {
 	onHover             func(HoverRequest)
 	onDefinition        func(int)
 	onGutterClick       func(int)
+	gutterButtons       []int
 	contextMenu         func(m *ui.Menu)
 	onInput             func(InputEvent) bool
 	noInputMethod       bool
 	// The parts' render functions, nil for the editor's own.
-	renderFindBar     func(ui.Element, *FindBar)
-	renderGoToLine    func(ui.Element, *GoToLineBar)
-	renderCompletions func(ui.Element, *CompletionMenu)
-	renderHover       func(ui.Element, *HoverCard)
+	renderFindBar      func(ui.Element, *FindBar)
+	renderGoToLine     func(ui.Element, *GoToLineBar)
+	renderCompletions  func(ui.Element, *CompletionMenu)
+	renderHover        func(ui.Element, *HoverCard)
+	renderGutterButton func(ui.Element, int)
 	// decor shows a diff in the editor.
 	decor decor
 	// noScrollbar draws no vertical scroll bar, as the old side of a split
@@ -390,6 +392,9 @@ type editor struct {
 	// elems are the elements of the app's replacements and blocks in
 	// view, by what they show (elements.go).
 	elems map[elemKey]*elemNode
+	// gutterBtns are the elements of the app's gutter buttons in view,
+	// by line number (mount.go).
+	gutterBtns map[int]*elemNode
 	// owner is what the view was made in, which those elements' owners
 	// are made under.
 	owner *reactive.Owner
@@ -1156,6 +1161,9 @@ func (ed *editor) gutterWidth() float32 {
 	if len(ed.o.gutterMarks) > 0 && !ed.numbersOn() {
 		w += v.lineHeight * 0.7
 	}
+	if ed.o.gutterButtons != nil {
+		w += ed.buttonWidth()
+	}
 	if w > 0 {
 		w += 4
 	}
@@ -1165,6 +1173,10 @@ func (ed *editor) gutterWidth() float32 {
 	}
 	return float32(math.Ceil(float64(w)))
 }
+
+// buttonWidth returns the width of the gutter's buttons, that of its
+// fold markers.
+func (ed *editor) buttonWidth() float32 { return ed.view.lineHeight * 0.8 }
 
 // visibleLines returns the lines that show in the frame's view, through
 // a clip in the content's coordinates.
