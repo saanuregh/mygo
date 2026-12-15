@@ -70,6 +70,9 @@ type options struct {
 	renderCompletions  func(ui.Element, *CompletionMenu)
 	renderHover        func(ui.Element, *HoverCard)
 	renderGutterButton func(ui.Element, int)
+	// onAcceptCompletion is told of a completion accepted, before it is
+	// inserted.
+	onAcceptCompletion func(Completion, int, int) bool
 	// decor shows a diff in the editor.
 	decor decor
 	// noScrollbar draws no vertical scroll bar, as the old side of a split
