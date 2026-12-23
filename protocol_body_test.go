@@ -84,6 +84,7 @@ func TestProtocolContentLength(t *testing.T) {
 }
 
 func TestProtocolReservationRelease(t *testing.T) {
+	needsPages(t)
 	if err := protocol.SetBodyLimits(protocol.BodyLimits{MaxInFlightRequestBodyBytes: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -127,6 +128,7 @@ func TestProtocolReservationRelease(t *testing.T) {
 // A body the backend refused (protocol.SetBodyLimits) is answered with
 // its status, and the handler never runs.
 func TestProtocolRejectedBody(t *testing.T) {
+	needsPages(t)
 	called := false
 	if err := protocol.HandleFunc("rejected", func(w http.ResponseWriter, r *http.Request) {
 		called = true
