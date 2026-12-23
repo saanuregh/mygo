@@ -281,7 +281,7 @@ func TestDiffFrameAllocs(t *testing.T) {
 	both := testing.AllocsPerRun(100, s.step)
 	tt, d = diffSceneTester(false)
 	s = &sidebarScroller{tt: tt, d: d, lo: 80, hi: 120}
-	for range 100 {
+	for range 200 {
 		s.step()
 	}
 	warm := testing.AllocsPerRun(100, s.step)

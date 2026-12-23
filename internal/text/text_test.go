@@ -631,14 +631,26 @@ func TestFontsOfManySizes(t *testing.T) {
 // TestPlacement checks that glyphs go to the positions within a pixel the
 // system's text stack draws them at, and baselines to its whole pixels:
 // Core Graphics' two positions a pixel at 26 pixels an em, left of the pen,
-// and baselines down to the next pixel; GTK's whole pixels.
+// and baselines down to the next pixel; GTK's whole pixels; and quarters of
+// a pixel of the engine written in Go.
 func TestPlacement(t *testing.T) {
 	s := newSystem()
 	l := s.Layout(Params{Text: "l", Style: Style{Size: 13}})
 	g := l.Lines[0].Glyphs[0]
 	at := func(x float32) GlyphImage { return s.Glyph(g.Font, g.ID, 2, x, 0, false) }
 	same := func(a, b GlyphImage) bool { return a.X == b.X && a.Y == b.Y && a.Left == b.Left }
-	switch runtime.GOOS {
+	goos := runtime.GOOS
+	if _, ok := s.engine().(*gotextEngine); ok {
+		goos = "go"
+	}
+	switch goos {
+	case "go":
+		if !same(at(10), at(10.2)) || same(at(10), at(10.25)) {
+			t.Error("not four positions a pixel")
+		}
+		if b := s.Baseline(20.6); b != 21 {
+			t.Errorf("baseline 20.6 drawn at %v", b)
+		}
 	case "darwin":
 		if !same(at(10), at(10.49)) || same(at(10), at(10.5)) {
 			t.Error("not two positions a pixel")

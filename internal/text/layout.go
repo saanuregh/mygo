@@ -3,7 +3,9 @@ package text
 import (
 	"encoding/binary"
 	"image"
+	"log"
 	"math"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -272,6 +274,10 @@ type Glyph struct {
 type System struct {
 	mu  sync.Mutex
 	eng engine
+	// preferPure picks the engine written in Go (UsePureEngine), and
+	// pendingFonts are the fonts registered before an engine started.
+	preferPure   bool
+	pendingFonts []pendingFont
 	// uiFamily is the family system-ui stands for where the engine does
 	// not know it (SetUIFamily), and rendering the desktop's settings for
 	// rasterizing text, if the app gave them (SetFontRendering).
@@ -324,6 +330,11 @@ type System struct {
 	marks map[markKey]float32
 }
 
+type pendingFont struct {
+	data   []byte
+	family string
+}
+
 type markKey struct {
 	style Style
 	mark  string // Params.Ellipsis
@@ -366,7 +377,18 @@ func Shared() *System { return shared() }
 // engine starts the system's text engine on first use.
 func (s *System) engine() engine {
 	if s.eng == nil {
-		s.eng = newEngine()
+		// The constant keeps the engine out of macOS and Windows apps.
+		if runtime.GOOS == "linux" && s.preferPure {
+			s.eng = newGoText()
+		} else {
+			s.eng = newEngine()
+		}
+		for _, f := range s.pendingFonts {
+			if err := s.eng.register(f.data, f.family); err != nil {
+				log.Printf("mygo: font %q: %v", f.family, err)
+			}
+		}
+		s.pendingFonts = nil
 		if u, ok := s.eng.(uiFamilySetter); ok {
 			u.setUIFamily(s.uiFamily)
 		}
@@ -446,12 +468,30 @@ func (s *System) SetUIFamily(family string) {
 	}
 }
 
+// UsePureEngine picks the text engine written in Go, unless an engine
+// started already, as windows drawn without the desktop's libraries do.
+// Only Linux has such windows: other systems keep their own engine.
+func (s *System) UsePureEngine() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.preferPure = true
+}
+
 // RegisterFont adds a TrueType or OpenType font (or collection) to the
 // fonts text can use, under family, or the font's own family name when
-// family is empty.
+// family is empty. On Linux, which chooses its engine at first use, a font
+// added before then is only checked, and added as the engine starts: data
+// must not change.
 func (s *System) RegisterFont(data []byte, family string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.eng == nil && runtime.GOOS == "linux" {
+		if _, err := parseFonts(data); err != nil {
+			return err
+		}
+		s.pendingFonts = append(s.pendingFonts, pendingFont{data, family})
+		return nil
+	}
 	if err := s.engine().register(data, family); err != nil {
 		return err
 	}
@@ -465,6 +505,14 @@ func (s *System) RegisterFont(data []byte, family string) error {
 // Preload starts the text engine and finds the system UI font, which the
 // first layout otherwise waits for.
 func (s *System) Preload() {
+	s.mu.Lock()
+	e := s.engine()
+	s.mu.Unlock()
+	// The engine written in Go scans the system's fonts here, without
+	// holding up what else the System is asked.
+	if p, ok := e.(interface{ preload() }); ok {
+		p.preload()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.font(Style{})

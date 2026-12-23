@@ -1,4 +1,4 @@
-//go:build linux && (amd64 || arm64)
+//go:build linux && (amd64 || arm64) && !mygo_drm
 
 package text
 
@@ -26,11 +26,16 @@ import (
 // rasterizes glyphs, with FreeType, in color for color fonts. They are the
 // libraries GTK draws with, loaded with purego.
 
+// newEngine returns Pango's engine, or the one written in Go where its
+// libraries are missing or MYGO_TEXT=pure asks for it.
 func newEngine() engine {
+	if os.Getenv("MYGO_TEXT") == "pure" {
+		return newGoText()
+	}
 	e, err := newPango()
 	if err != nil {
-		log.Printf("mygo: %v: text will not show", err)
-		return &stubEngine{}
+		log.Printf("mygo: %v: drawing text without Pango", err)
+		return newGoText()
 	}
 	return e
 }
