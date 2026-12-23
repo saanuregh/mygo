@@ -131,7 +131,11 @@ func (e *gotextEngine) fill(f *gtFace, o font.GlyphOutline, ppem, dx float32, bo
 			z.CubeTo(ax, ay, bx, by, cx, cy)
 		}
 	}
-	pix := make([]byte, box.Dx()*box.Dy())
+	n := box.Dx() * box.Dy()
+	if cap(e.glyphPix) < n {
+		e.glyphPix = make([]byte, n)
+	}
+	pix := e.glyphPix[:n]
 	z.Mask(pix, box.Dx())
 	return pix
 }

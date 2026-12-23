@@ -55,6 +55,7 @@ type gotextEngine struct {
 	presented []rune
 	shaped    []rune
 	res       resolver
+	glyphPix  []byte
 }
 
 type sizeKey struct {
@@ -309,19 +310,25 @@ func (e *gotextEngine) shapeInput(in shaping.Input, face *gtFace, s Style, text 
 	// go-text rounds sizes up to whole numbers: shape in font units and scale here.
 	in.Size = fixed.I(int(upem))
 	out := face.shaper.Shape(in)
-	k, spacing := s.FontSize()/upem, toFixed(s.LetterSpacing)
+	kf, spacing := float64(s.FontSize())/float64(upem), toFixed(s.LetterSpacing)
 	for j := range out.Glyphs {
 		g := &out.Glyphs[j]
 		r := text[g.ClusterIndex]
-		g.Advance = toFixed(float32(g.Advance) / 64 * k)
-		g.XOffset = toFixed(float32(g.XOffset) / 64 * k)
-		g.YOffset = toFixed(float32(g.YOffset) / 64 * k)
+		if g.Advance != 0 {
+			g.Advance = fixed.Int26_6(math.Round(float64(g.Advance) * kf))
+		}
+		if g.XOffset != 0 {
+			g.XOffset = fixed.Int26_6(math.Round(float64(g.XOffset) * kf))
+		}
+		if g.YOffset != 0 {
+			g.YOffset = fixed.Int26_6(math.Round(float64(g.YOffset) * kf))
+		}
 		if r == '\t' && g.Advance > 0 {
 			stop := 8 * g.Advance
 			g.Advance = stop - *pen%stop
 		}
 		// Spacing goes after each cluster.
-		if j+1 == len(out.Glyphs) || out.Glyphs[j+1].ClusterIndex != g.ClusterIndex {
+		if spacing != 0 && (j+1 == len(out.Glyphs) || out.Glyphs[j+1].ClusterIndex != g.ClusterIndex) {
 			g.Advance += spacing
 		}
 		*pen += g.Advance
@@ -331,7 +338,6 @@ func (e *gotextEngine) shapeInput(in shaping.Input, face *gtFace, s Style, text 
 			g.Width = 0
 		}
 	}
-	out.RecomputeAdvance()
 	f := e.sized(face, s.FontSize())
 	// A line may start within the run.
 	for j := in.RunStart; j < in.RunEnd; j++ {

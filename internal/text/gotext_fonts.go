@@ -35,6 +35,8 @@ type fontSource struct {
 	wght, ital bool
 	// hasColor and hasBitmaps avoid per-glyph table probes on plain outline fonts.
 	hasColor, hasBitmaps bool
+	// ascii caches NominalGlyph coverage for runes 0..127.
+	ascii [2]uint64
 }
 
 // appFont is a font the app registered, under its families, normalized.
@@ -58,6 +60,9 @@ type gtFace struct {
 }
 
 func (f *gtFace) covers(r rune) bool {
+	if uint32(r) < 128 {
+		return f.src.ascii[r>>6]&(1<<(r&63)) != 0
+	}
 	_, ok := f.face.NominalGlyph(r)
 	return ok
 }
@@ -111,6 +116,11 @@ func newSource(f *font.Font, app bool) *fontSource {
 	}
 	src.wght = varies("wght", 1) || varies("wght", 1000)
 	src.ital = varies("ital", 1)
+	for r := rune(0); r < 128; r++ {
+		if _, ok := f.NominalGlyph(r); ok {
+			src.ascii[r>>6] |= 1 << (r & 63)
+		}
+	}
 	return src
 }
 

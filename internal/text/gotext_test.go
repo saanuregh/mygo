@@ -436,3 +436,19 @@ func BenchmarkGoTextLayout(b *testing.B) {
 		s.mu.Unlock()
 	}
 }
+
+func BenchmarkGoTextGlyph(b *testing.B) {
+	s := pureSystem()
+	if err := s.RegisterFont(goregular.TTF, "MyGo Go"); err != nil {
+		b.Fatal(err)
+	}
+	l := s.Layout(Params{Text: "The quick brown fox jumps over 0123456789!", Style: Style{Family: "MyGo Go", Size: 20}})
+	e := s.eng.(*gotextEngine)
+	glyphs := l.Lines[0].Glyphs
+	b.ReportAllocs()
+	for b.Loop() {
+		for _, g := range glyphs {
+			_ = e.glyph(g.Font, g.ID, 2, 0, 0, false)
+		}
+	}
+}
