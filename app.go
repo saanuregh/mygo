@@ -30,10 +30,11 @@ const (
 // Use the App singleton.
 type Application struct {
 	mu        sync.Mutex
-	name      string
-	version   string
-	policy    ActivationPolicy
-	running   bool
+	name         string
+	version      string
+	policy       ActivationPolicy
+	linuxDisplay LinuxDisplay
+	running      bool
 	ready     bool
 	readyCh   chan struct{}
 	whenReady []func()
@@ -98,6 +99,7 @@ func (a *Application) Run() error {
 	if err := b.Init(appHandler{}, platform.AppOptions{
 		Name:             a.Name(),
 		ActivationPolicy: string(a.activationPolicy()),
+		LinuxDisplay:     a.linuxDisplayOptions().toPlatform(),
 	}); err != nil {
 		return err
 	}

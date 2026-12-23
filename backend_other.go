@@ -1,4 +1,4 @@
-//go:build !darwin && !(linux && (amd64 || arm64)) && !(windows && (amd64 || arm64))
+//go:build !darwin && !(windows && (amd64 || arm64)) && !(linux && (amd64 || arm64 || arm || 386 || riscv64 || loong64))
 
 package mygo
 

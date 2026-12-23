@@ -1,4 +1,4 @@
-//go:build !darwin && !(linux && (amd64 || arm64)) && !(windows && (amd64 || arm64))
+//go:build !darwin && !(linux && (amd64 || arm64) && !mygo_drm) && !(windows && (amd64 || arm64))
 
 package e2e
 

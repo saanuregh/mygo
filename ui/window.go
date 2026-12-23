@@ -57,6 +57,9 @@ func (v *Content) AttachContent(conn *surface.Conn) {
 			rt.toggleInspector()
 		}
 	}
+	if conn.PureText {
+		text.Shared().UsePureEngine()
+	}
 	h.uiFont()
 	// Load the fonts while the window shows up.
 	go text.Shared().Preload()
