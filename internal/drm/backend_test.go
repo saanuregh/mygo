@@ -549,3 +549,44 @@ func TestBackendServices(t *testing.T) {
 		t.Error("services")
 	}
 }
+
+type noopWindowHandler struct{ platform.WindowHandler }
+
+func (noopWindowHandler) SurfaceEvent(platform.SurfaceEvent) bool { return true }
+func (noopWindowHandler) Focused()                                {}
+func (noopWindowHandler) Blurred()                                {}
+func (noopWindowHandler) ShouldClose() bool                       { return true }
+func (noopWindowHandler) Closed()                                 {}
+
+func TestEventLoopQueueZeroAlloc(t *testing.T) {
+	h := newHarness(t, nil)
+	h.init()
+	w, err := h.b.NewWindow(&platform.WindowOptions{Surface: true}, noopWindowHandler{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Show()
+	// Put one touch contact down, then verify steady-state touch moves + flips
+	// allocate nothing in the queue or seat.
+	h.b.dispatchSrc = h.b.input
+	h.b.dispatchEmit(RawEvent{Kind: RawTouchDown, TouchID: 1, X: 0.5, Y: 0.5})
+	h.b.runNext()
+	move := RawEvent{Kind: RawTouchMove, TouchID: 1, X: 0.6, Y: 0.4}
+	h.b.dispatchEmit(move)
+	h.b.postItem(queueItem{kind: itemFlip, flip: 1})
+	for h.b.runNext() {
+	}
+	allocs := testing.AllocsPerRun(200, func() {
+		h.b.dispatchEmit(move)
+		h.b.postItem(queueItem{kind: itemFlip, flip: 1})
+		for h.b.runNext() {
+		}
+	})
+	h.b.dispatchSrc = nil
+	if allocs != 0 {
+		t.Fatalf("event loop queue allocated %.1f times per run, want 0", allocs)
+	}
+	if cap(h.b.queue) == 0 || h.b.queueHead != 0 || len(h.b.queue) != 0 {
+		t.Fatalf("queue not cleanly reset: len=%d cap=%d head=%d", len(h.b.queue), cap(h.b.queue), h.b.queueHead)
+	}
+}

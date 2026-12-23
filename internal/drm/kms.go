@@ -160,14 +160,18 @@ type card interface {
 	Close() error
 }
 
-type kmsCard struct{ fd int }
+type kmsCard struct {
+	fd         int
+	flips      []uint64
+	dirtyClips [maxDirtyClips]drmClipRect
+}
 
 func openKMSCard(path string) (*kmsCard, error) {
 	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
-	return &kmsCard{fd}, nil
+	return &kmsCard{fd: fd}, nil
 }
 
 // address pins s for the kernel to read or fill, and returns its address.
@@ -308,7 +312,8 @@ func (c *kmsCard) PageFlip(crtc, fb uint32, userData uint64) error {
 func (c *kmsCard) DirtyFB(fb uint32, clips []image.Rectangle) error {
 	var pin runtime.Pinner
 	defer pin.Unpin()
-	rects := make([]drmClipRect, min(len(clips), maxDirtyClips))
+	n := min(len(clips), maxDirtyClips)
+	rects := c.dirtyClips[:n]
 	for i := range rects {
 		r := clips[i]
 		rects[i] = drmClipRect{uint16(r.Min.X), uint16(r.Min.Y), uint16(r.Max.X), uint16(r.Max.Y)}
@@ -334,15 +339,17 @@ func (c *kmsCard) DropMaster() error { return ioctlInt(c.fd, ioctlDropMaster, 0)
 
 func (c *kmsCard) FlipEvents() ([]uint64, error) {
 	var buf [1024]byte
-	var out []uint64
+	out := c.flips[:0]
 	for {
 		n, err := syscall.Read(c.fd, buf[:])
 		switch {
 		case err == syscall.EINTR:
 			continue
 		case err == syscall.EAGAIN || err == nil && n == 0:
+			c.flips = out
 			return out, nil
 		case err != nil:
+			c.flips = out
 			return out, err
 		}
 		// Whole events, each headed by its type and length.

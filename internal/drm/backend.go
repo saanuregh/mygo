@@ -123,10 +123,13 @@ type Backend struct {
 	frameQueued    bool
 	pointerVisible bool
 
-	epfd, wake int
-	setupErr   error
-	queue      []func()
-	signaled   atomic.Bool
+	epfd, wake   int
+	setupErr     error
+	queue        []queueItem
+	queueHead    int
+	dispatchSrc  InputSource
+	dispatchEmit func(RawEvent)
+	signaled     atomic.Bool
 	quit       atomic.Bool
 	mu         sync.Mutex // guards vtRequests
 	vtRequests []bool
@@ -140,6 +143,9 @@ func New(d Drivers) *Backend { return newBackend(d, linuxSystem{d}) }
 
 func newBackend(d Drivers, sys system) *Backend {
 	b := &Backend{drivers: d, sys: sys, now: time.Now, epfd: -1, wake: -1}
+	b.dispatchEmit = func(e RawEvent) {
+		b.postItem(queueItem{kind: itemInput, src: b.dispatchSrc, raw: e})
+	}
 	// Made here, so that Signal and Wake work before Init.
 	var err error
 	if b.wake, err = eventfd(); err == nil {

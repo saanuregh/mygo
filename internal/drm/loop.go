@@ -55,8 +55,32 @@ func Monotonic() time.Duration {
 	return time.Duration(ts.Nano())
 }
 
+type queueKind uint8
+
+const (
+	itemFunc queueKind = iota
+	itemFlip
+	itemInput
+	itemFrame
+	itemTick
+	itemDispatch
+	itemVTRelease
+	itemVTAcquire
+)
+
+// queueItem avoids allocating per-event closures on the main event loop.
+type queueItem struct {
+	kind queueKind
+	fn   func()
+	flip uint64
+	src  InputSource
+	raw  RawEvent
+}
+
 // post queues fn for the loop. Main thread only.
-func (b *Backend) post(fn func()) { b.queue = append(b.queue, fn) }
+func (b *Backend) post(fn func()) { b.queue = append(b.queue, queueItem{kind: itemFunc, fn: fn}) }
+
+func (b *Backend) postItem(it queueItem) { b.queue = append(b.queue, it) }
 
 // Signal is safe from any goroutine.
 func (b *Backend) Signal() {
@@ -106,13 +130,41 @@ func (b *Backend) iterate() {
 }
 
 func (b *Backend) runNext() bool {
-	if len(b.queue) == 0 {
+	if b.queueHead >= len(b.queue) {
 		return false
 	}
-	fn := b.queue[0]
-	b.queue[0] = nil
-	b.queue = b.queue[1:]
-	fn()
+	it := b.queue[b.queueHead]
+	b.queue[b.queueHead] = queueItem{}
+	b.queueHead++
+	if b.queueHead == len(b.queue) {
+		b.queue = b.queue[:0]
+		b.queueHead = 0
+	}
+	switch it.kind {
+	case itemFunc:
+		it.fn()
+	case itemFlip:
+		if b.out != nil {
+			b.out.flipped(it.flip)
+		}
+	case itemInput:
+		// Events of devices given up since are dropped.
+		if b.input == it.src && b.seat != nil {
+			b.seat.handle(it.raw)
+		}
+	case itemFrame:
+		b.frame()
+	case itemTick:
+		b.tick()
+	case itemDispatch:
+		if b.h != nil {
+			b.h.Dispatch()
+		}
+	case itemVTRelease:
+		b.vtRelease()
+	case itemVTAcquire:
+		b.vtAcquire()
+	}
 	return true
 }
 
@@ -186,25 +238,26 @@ func (b *Backend) poll() {
 	b.mu.Unlock()
 	for _, release := range requests {
 		if release {
-			b.post(b.vtRelease)
+			b.postItem(queueItem{kind: itemVTRelease})
 		} else {
-			b.post(b.vtAcquire)
+			b.postItem(queueItem{kind: itemVTAcquire})
 		}
 	}
 	if b.signaled.Swap(false) && b.h != nil {
-		b.post(b.h.Dispatch)
+		b.postItem(queueItem{kind: itemDispatch})
 	}
+	now := b.now()
 	if b.seat != nil {
-		if t, ok := b.seat.deadline(); ok && !b.now().Before(t) {
-			b.post(b.tick)
+		if t, ok := b.seat.deadline(); ok && !now.Before(t) {
+			b.postItem(queueItem{kind: itemTick})
 		}
 	}
 	if o := b.out; o != nil && o.checkWatchdog() && b.top != nil {
 		b.top.requested = true
 	}
-	if b.frameWanted() && b.out.ready(b.now()) {
+	if b.frameWanted() && b.out.ready(now) {
 		b.frameQueued = true
-		b.post(b.frame)
+		b.postItem(queueItem{kind: itemFrame})
 	}
 }
 
@@ -215,24 +268,15 @@ func (b *Backend) readFlips() {
 		epollRemove(b.epfd, b.card.FD()) // the watchdog paces from now on
 	}
 	for _, flip := range flips {
-		b.post(func() {
-			if b.out != nil {
-				b.out.flipped(flip)
-			}
-		})
+		b.postItem(queueItem{kind: itemFlip, flip: flip})
 	}
 }
 
 func (b *Backend) readInput() {
 	src := b.input
-	err := src.Dispatch(func(e RawEvent) {
-		b.post(func() {
-			// Events of devices given up since are dropped.
-			if b.input == src {
-				b.seat.handle(e)
-			}
-		})
-	})
+	b.dispatchSrc = src
+	err := src.Dispatch(b.dispatchEmit)
+	b.dispatchSrc = nil
 	if err != nil {
 		log.Printf("mygo: input stopped: %v", err)
 		b.closeInput()
