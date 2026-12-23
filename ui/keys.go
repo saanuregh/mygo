@@ -91,8 +91,12 @@ const (
 	// KeyBack and KeyForward go back and forward in a history: the side
 	// buttons of a mouse, and the keys of keyboards that have them. A
 	// Router takes them.
-	KeyBack    = Key(platform.KeyBack)
-	KeyForward = Key(platform.KeyForward)
+	KeyBack       = Key(platform.KeyBack)
+	KeyForward    = Key(platform.KeyForward)
+	KeyVolumeUp   = Key(platform.KeyVolumeUp)
+	KeyVolumeDown = Key(platform.KeyVolumeDown)
+	KeyMute       = Key(platform.KeyMute)
+	KeyPower      = Key(platform.KeyPower)
 )
 
 // Modifiers are modifier keys.

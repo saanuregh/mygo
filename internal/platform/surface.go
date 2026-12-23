@@ -1,8 +1,10 @@
 package platform
 
 import (
-	"github.com/egoist/mygo/transfer"
 	"image"
+	"time"
+
+	"github.com/egoist/mygo/transfer"
 )
 
 // Surface is the drawing area of a window created with
@@ -76,6 +78,20 @@ type IdleSurface interface {
 	Idle()
 }
 
+// NoNativeMenusSurface is a Surface whose backend cannot show native popup
+// menus (such as Linux DRM/KMS); package ui draws fallback overlay menus
+// instead when NoNativeMenus returns true.
+type NoNativeMenusSurface interface {
+	NoNativeMenus() bool
+}
+
+// PureTextSurface is a Surface whose backend requests the pure-Go text engine
+// (such as Linux DRM/KMS, so standard and -tags mygo_drm builds render text
+// identically without loading Pango/Cairo).
+type PureTextSurface interface {
+	PureText() bool
+}
+
 // TextInputState is the state of the text input that has the keyboard,
 // for input methods.
 type TextInputState struct {
@@ -100,10 +116,11 @@ type SurfaceNative struct {
 	HWND uintptr
 	// View is the surface's NSView and Layer its layer (macOS).
 	View, Layer uintptr
-	// Widget is the surface's GtkGLArea or GtkDrawingArea, and GLArea the
-	// GtkGLArea while its render signal draws a frame with OpenGL, in the
-	// context it made current (Linux).
-	Widget, GLArea uintptr
+	// Widget is the surface's GtkGLArea or GtkDrawingArea (Linux GTK).
+	Widget uintptr
+	// GL is true while an OpenGL or OpenGL ES context is current and its
+	// target framebuffer is bound for drawing the frame (Linux GTK and DRM).
+	GL bool
 }
 
 // RectF is a rectangle in DIPs with fractional coordinates.
@@ -169,6 +186,13 @@ const (
 	DataDragOver
 	DataDragLeave
 	DataDrop
+	// TouchDown, TouchMove, and TouchUp report touch contact Touch at X, Y
+	// (DIPs) with monotonic device timestamp Time. TouchCancel reports that
+	// the system canceled the contact and no further events will follow.
+	TouchDown
+	TouchMove
+	TouchUp
+	TouchCancel
 )
 
 // SurfaceEvent is input on a Surface, or a change of it.
@@ -200,6 +224,10 @@ type SurfaceEvent struct {
 	// ID and Action are AccessAction's.
 	ID     uint64
 	Action AccessActionKind
+	// Touch identifies a touch contact for TouchDown/Move/Up/Cancel, and
+	// Time is the monotonic device timestamp of the event when provided.
+	Touch int
+	Time  time.Duration
 }
 
 // Modifiers are the modifier keys held during an event.
@@ -298,6 +326,11 @@ const (
 	// buttons of a mouse, and the keys of keyboards that have them.
 	KeyBack
 	KeyForward
+	// Hardware media and power keys (embedded panels, keyboards).
+	KeyVolumeUp
+	KeyVolumeDown
+	KeyMute
+	KeyPower
 )
 
 // KeyForRune returns the key typing r unshifted, KeyUnknown for others.

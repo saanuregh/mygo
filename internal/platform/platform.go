@@ -10,8 +10,12 @@ package platform
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/transfer"
@@ -101,12 +105,112 @@ type Backend interface {
 	RemoveAllNotifications()
 }
 
+// LinuxBackend selects which Linux backend Init uses.
+type LinuxBackend string
+
+const (
+	// LinuxAuto uses GTK when a display server is available and DRM/KMS otherwise.
+	LinuxAuto LinuxBackend = ""
+	// LinuxGTK forces the GTK 3 + WebKitGTK desktop backend.
+	LinuxGTK LinuxBackend = "gtk"
+	// LinuxDRM forces the direct Linux DRM/KMS backend.
+	LinuxDRM LinuxBackend = "drm"
+)
+
+// LinuxInput selects the input driver for the Linux DRM/KMS backend.
+type LinuxInput string
+
+const (
+	// LinuxInputAuto uses libinput when udev and libinput are available, else evdev.
+	LinuxInputAuto LinuxInput = ""
+	// LinuxInputLibinput forces libinput.
+	LinuxInputLibinput LinuxInput = "libinput"
+	// LinuxInputEvdev forces pure-Go evdev.
+	LinuxInputEvdev LinuxInput = "evdev"
+)
+
+// LinuxDisplay configures Linux backend selection and DRM/KMS display options.
+type LinuxDisplay struct {
+	Backend          LinuxBackend
+	Device           string
+	Connector        string
+	ScaleFactor      float64
+	Rotation         int
+	GPU              bool
+	Input            LinuxInput
+	TouchCalibration [6]float64
+}
+
+// WithEnv merges MYGO_* environment overrides onto d and validates all fields.
+func (d LinuxDisplay) WithEnv(getenv func(string) string) (LinuxDisplay, error) {
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	out := d
+	if v := strings.TrimSpace(getenv("MYGO_BACKEND")); v != "" {
+		out.Backend = LinuxBackend(strings.ToLower(v))
+	}
+	switch out.Backend {
+	case LinuxAuto, LinuxGTK, LinuxDRM:
+	default:
+		return LinuxDisplay{}, fmt.Errorf("mygo: invalid Linux backend %q (want %q, %q, or %q)", out.Backend, LinuxAuto, LinuxGTK, LinuxDRM)
+	}
+	if v := strings.TrimSpace(getenv("MYGO_DRM_DEVICE")); v != "" {
+		out.Device = v
+	}
+	if v := strings.TrimSpace(getenv("MYGO_DRM_CONNECTOR")); v != "" {
+		out.Connector = v
+	}
+	if v := strings.TrimSpace(getenv("MYGO_SCALE")); v != "" {
+		s, err := strconv.ParseFloat(v, 64)
+		if err != nil || math.IsNaN(s) || math.IsInf(s, 0) || s <= 0 {
+			return LinuxDisplay{}, fmt.Errorf("mygo: invalid MYGO_SCALE %q (must be a positive number)", v)
+		}
+		out.ScaleFactor = s
+	} else if math.IsNaN(out.ScaleFactor) || math.IsInf(out.ScaleFactor, 0) || out.ScaleFactor < 0 {
+		return LinuxDisplay{}, fmt.Errorf("mygo: invalid LinuxDisplay.ScaleFactor %v (must be >= 0)", out.ScaleFactor)
+	}
+	if v := strings.TrimSpace(getenv("MYGO_ROTATION")); v != "" {
+		r, err := strconv.Atoi(v)
+		if err != nil {
+			return LinuxDisplay{}, fmt.Errorf("mygo: invalid MYGO_ROTATION %q (want 0, 90, 180, or 270)", v)
+		}
+		out.Rotation = r
+	}
+	switch out.Rotation {
+	case 0, 90, 180, 270:
+	default:
+		return LinuxDisplay{}, fmt.Errorf("mygo: invalid display rotation %d (want 0, 90, 180, or 270)", out.Rotation)
+	}
+	if v := strings.TrimSpace(getenv("MYGO_GPU")); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true", "on":
+			out.GPU = true
+		case "0", "false", "off":
+			out.GPU = false
+		default:
+			return LinuxDisplay{}, fmt.Errorf("mygo: invalid MYGO_GPU %q (want 0 or 1)", v)
+		}
+	}
+	if v := strings.TrimSpace(getenv("MYGO_INPUT")); v != "" {
+		out.Input = LinuxInput(strings.ToLower(v))
+	}
+	switch out.Input {
+	case LinuxInputAuto, LinuxInputLibinput, LinuxInputEvdev:
+	default:
+		return LinuxDisplay{}, fmt.Errorf("mygo: invalid Linux input driver %q (want %q, %q, or %q)", out.Input, LinuxInputAuto, LinuxInputLibinput, LinuxInputEvdev)
+	}
+	return out, nil
+}
+
 // AppOptions configures Backend.Init.
 type AppOptions struct {
 	Name string
 	// ActivationPolicy is "regular" (default), "accessory" or "prohibited".
 	// Only meaningful on macOS.
 	ActivationPolicy string
+	// LinuxDisplay configures Linux backend selection and DRM/KMS options.
+	LinuxDisplay LinuxDisplay
 }
 
 // AppHandler receives application level events from the backend.

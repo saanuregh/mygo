@@ -272,11 +272,7 @@ func (w *window) Surface() platform.Surface {
 }
 
 func (s *surface) Native() platform.SurfaceNative {
-	n := platform.SurfaceNative{Widget: s.area}
-	if s.rendering {
-		n.GLArea = s.area
-	}
-	return n
+	return platform.SurfaceNative{Widget: s.area, GL: s.rendering}
 }
 
 // eventWindow returns the GdkWindow that receives the surface's input: the
@@ -512,6 +508,8 @@ var gdkKeys = map[uint32]platform.Key{
 	0xff52: platform.KeyUp, 0xff97: platform.KeyUp, 0xff53: platform.KeyRight, 0xff98: platform.KeyRight,
 	0xff54: platform.KeyDown, 0xff99: platform.KeyDown, 0xff67: platform.KeyContextMenu,
 	0x1008ff26: platform.KeyBack, 0x1008ff27: platform.KeyForward, // XF86Back, XF86Forward
+	0x1008ff11: platform.KeyVolumeDown, 0x1008ff12: platform.KeyMute, // XF86AudioLowerVolume, XF86AudioMute
+	0x1008ff13: platform.KeyVolumeUp, 0x1008ff2a: platform.KeyPower, // XF86AudioRaiseVolume, XF86PowerOff
 }
 
 func keyvalKey(keyval uint32) platform.Key {
