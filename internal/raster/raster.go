@@ -1210,7 +1210,7 @@ func (r *renderer) fill(op *scene.Op) {
 	for y := y0; y < y1; y++ {
 		row := r.dst.Pix[y*r.dst.Stride:]
 		py := float32(y) + 0.5
-		cl, ch := r.clipSpan(y, !solid || pt.c1[3] == 1)
+		cl, ch := r.clipSpan(y, fc[3] == 1)
 		ol, oh := solidSpan(&outer, float32(y), float32(y+1))
 		il, ih := ol, oh
 		if hasBorder {
