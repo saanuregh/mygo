@@ -50,7 +50,7 @@ type (
 		Offset      uint64
 	}
 	drmModeDestroyDumb struct{ Handle uint32 }
-	drmModeFBCmd       struct {
+	FBCmd              struct {
 		FbID, Width, Height, Pitch, Bpp, Depth, Handle uint32
 	}
 	drmModeCrtcPageFlip struct {
@@ -80,23 +80,23 @@ const (
 	ioctlDropMaster = uintptr(iocNone<<30 | drmMagic<<8 | 0x1f)
 )
 
-// drmIOWR is _IOWR of the DRM magic.
-func drmIOWR(nr, size uintptr) uintptr { return ioc(iocRead|iocWrite, drmMagic, nr, size) }
+// IOWR is _IOWR of the DRM magic.
+func IOWR(nr, size uintptr) uintptr { return ioc(iocRead|iocWrite, drmMagic, nr, size) }
 
 var (
-	ioctlModeGetResources = drmIOWR(0xa0, unsafe.Sizeof(drmModeCardRes{}))
-	ioctlModeGetCRTC      = drmIOWR(0xa1, unsafe.Sizeof(drmModeCrtc{}))
-	ioctlModeSetCRTC      = drmIOWR(0xa2, unsafe.Sizeof(drmModeCrtc{}))
-	ioctlModeGetEncoder   = drmIOWR(0xa6, unsafe.Sizeof(drmModeGetEncoder{}))
-	ioctlModeGetConnector = drmIOWR(0xa7, unsafe.Sizeof(drmModeGetConnector{}))
-	ioctlModeAddFB        = drmIOWR(0xae, unsafe.Sizeof(drmModeFBCmd{}))
-	ioctlModeRmFB         = drmIOWR(0xaf, unsafe.Sizeof(uint32(0)))
-	ioctlModePageFlip     = drmIOWR(0xb0, unsafe.Sizeof(drmModeCrtcPageFlip{}))
-	ioctlModeDirtyFB      = drmIOWR(0xb1, unsafe.Sizeof(drmModeFBDirtyCmd{}))
-	ioctlModeCreateDumb   = drmIOWR(0xb2, unsafe.Sizeof(drmModeCreateDumb{}))
-	ioctlModeMapDumb      = drmIOWR(0xb3, unsafe.Sizeof(drmModeMapDumb{}))
-	ioctlModeDestroyDumb  = drmIOWR(0xb4, unsafe.Sizeof(drmModeDestroyDumb{}))
-	ioctlModeCursor2      = drmIOWR(0xbb, unsafe.Sizeof(drmModeCursor2{}))
+	ioctlModeGetResources = IOWR(0xa0, unsafe.Sizeof(drmModeCardRes{}))
+	ioctlModeGetCRTC      = IOWR(0xa1, unsafe.Sizeof(drmModeCrtc{}))
+	ioctlModeSetCRTC      = IOWR(0xa2, unsafe.Sizeof(drmModeCrtc{}))
+	ioctlModeGetEncoder   = IOWR(0xa6, unsafe.Sizeof(drmModeGetEncoder{}))
+	ioctlModeGetConnector = IOWR(0xa7, unsafe.Sizeof(drmModeGetConnector{}))
+	IoctlAddFB            = IOWR(0xae, unsafe.Sizeof(FBCmd{}))
+	IoctlRmFB             = IOWR(0xaf, unsafe.Sizeof(uint32(0)))
+	ioctlModePageFlip     = IOWR(0xb0, unsafe.Sizeof(drmModeCrtcPageFlip{}))
+	ioctlModeDirtyFB      = IOWR(0xb1, unsafe.Sizeof(drmModeFBDirtyCmd{}))
+	ioctlModeCreateDumb   = IOWR(0xb2, unsafe.Sizeof(drmModeCreateDumb{}))
+	ioctlModeMapDumb      = IOWR(0xb3, unsafe.Sizeof(drmModeMapDumb{}))
+	ioctlModeDestroyDumb  = IOWR(0xb4, unsafe.Sizeof(drmModeDestroyDumb{}))
+	ioctlModeCursor2      = IOWR(0xbb, unsafe.Sizeof(drmModeCursor2{}))
 )
 
 const (
@@ -185,7 +185,7 @@ func (c *kmsCard) Close() error { return syscall.Close(c.fd) }
 func (c *kmsCard) Resources() (resources, error) {
 	for {
 		var count drmModeCardRes
-		if err := ioctl(c.fd, ioctlModeGetResources, unsafe.Pointer(&count)); err != nil {
+		if err := Ioctl(c.fd, ioctlModeGetResources, unsafe.Pointer(&count)); err != nil {
 			return resources{}, err
 		}
 		var pin runtime.Pinner
@@ -194,7 +194,7 @@ func (c *kmsCard) Resources() (resources, error) {
 			CrtcIDPtr: address(&pin, out.crtcs), CountCrtcs: count.CountCrtcs,
 			ConnectorIDPtr: address(&pin, out.connectors), CountConnectors: count.CountConnectors,
 		}
-		err := ioctl(c.fd, ioctlModeGetResources, unsafe.Pointer(&res))
+		err := Ioctl(c.fd, ioctlModeGetResources, unsafe.Pointer(&res))
 		pin.Unpin()
 		if err != nil {
 			return resources{}, err
@@ -211,7 +211,7 @@ func (c *kmsCard) Connector(id uint32) (connector, error) {
 	for {
 		// Asking for no modes has the kernel probe the connector.
 		count := drmModeGetConnector{ConnectorID: id}
-		if err := ioctl(c.fd, ioctlModeGetConnector, unsafe.Pointer(&count)); err != nil {
+		if err := Ioctl(c.fd, ioctlModeGetConnector, unsafe.Pointer(&count)); err != nil {
 			return connector{}, err
 		}
 		var pin runtime.Pinner
@@ -222,7 +222,7 @@ func (c *kmsCard) Connector(id uint32) (connector, error) {
 			ModesPtr:    address(&pin, modes), CountModes: uint32(len(modes)),
 			EncodersPtr: address(&pin, encoders), CountEncoders: count.CountEncoders,
 		}
-		err := ioctl(c.fd, ioctlModeGetConnector, unsafe.Pointer(&get))
+		err := Ioctl(c.fd, ioctlModeGetConnector, unsafe.Pointer(&get))
 		pin.Unpin()
 		if err != nil {
 			return connector{}, err
@@ -240,13 +240,13 @@ func (c *kmsCard) Connector(id uint32) (connector, error) {
 
 func (c *kmsCard) Encoder(id uint32) (encoder, error) {
 	e := drmModeGetEncoder{EncoderID: id}
-	err := ioctl(c.fd, ioctlModeGetEncoder, unsafe.Pointer(&e))
+	err := Ioctl(c.fd, ioctlModeGetEncoder, unsafe.Pointer(&e))
 	return encoder{id: id, crtcID: e.CrtcID, possibleCrtcs: e.PossibleCrtcs}, err
 }
 
 func (c *kmsCard) CRTC(id uint32) (crtcState, error) {
 	s := drmModeCrtc{CrtcID: id}
-	err := ioctl(c.fd, ioctlModeGetCRTC, unsafe.Pointer(&s))
+	err := Ioctl(c.fd, ioctlModeGetCRTC, unsafe.Pointer(&s))
 	return crtcState{id: id, fbID: s.FbID, x: s.X, y: s.Y, modeValid: s.ModeValid != 0, mode: s.Mode}, err
 }
 
@@ -258,17 +258,17 @@ func (c *kmsCard) SetCRTC(s crtcState, connectors []uint32) error {
 		set.ModeValid = 1
 		set.SetConnectorsPtr, set.CountConnectors = address(&pin, connectors), uint32(len(connectors))
 	}
-	return ioctl(c.fd, ioctlModeSetCRTC, unsafe.Pointer(&set))
+	return Ioctl(c.fd, ioctlModeSetCRTC, unsafe.Pointer(&set))
 }
 
 func (c *kmsCard) CreateDumb(w, h int) (dumbBuffer, error) {
 	create := drmModeCreateDumb{Width: uint32(w), Height: uint32(h), Bpp: 32}
-	if err := ioctl(c.fd, ioctlModeCreateDumb, unsafe.Pointer(&create)); err != nil {
+	if err := Ioctl(c.fd, ioctlModeCreateDumb, unsafe.Pointer(&create)); err != nil {
 		return dumbBuffer{}, err
 	}
 	b := dumbBuffer{handle: create.Handle, pitch: create.Pitch}
 	mapping := drmModeMapDumb{Handle: b.handle}
-	err := ioctl(c.fd, ioctlModeMapDumb, unsafe.Pointer(&mapping))
+	err := Ioctl(c.fd, ioctlModeMapDumb, unsafe.Pointer(&mapping))
 	if err == nil {
 		b.mem, err = syscall.Mmap(c.fd, int64(mapping.Offset), int(create.Size), syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
 	}
@@ -286,23 +286,23 @@ func (c *kmsCard) DestroyDumb(b dumbBuffer) error {
 		}
 	}
 	d := drmModeDestroyDumb{Handle: b.handle}
-	return ioctl(c.fd, ioctlModeDestroyDumb, unsafe.Pointer(&d))
+	return Ioctl(c.fd, ioctlModeDestroyDumb, unsafe.Pointer(&d))
 }
 
 func (c *kmsCard) AddFB(w, h int, pitch, handle uint32) (uint32, error) {
 	// Depth 24 in 32 bits is XRGB8888.
-	f := drmModeFBCmd{Width: uint32(w), Height: uint32(h), Pitch: pitch, Bpp: 32, Depth: 24, Handle: handle}
-	err := ioctl(c.fd, ioctlModeAddFB, unsafe.Pointer(&f))
+	f := FBCmd{Width: uint32(w), Height: uint32(h), Pitch: pitch, Bpp: 32, Depth: 24, Handle: handle}
+	err := Ioctl(c.fd, IoctlAddFB, unsafe.Pointer(&f))
 	return f.FbID, err
 }
 
 func (c *kmsCard) RemoveFB(id uint32) error {
-	return ioctl(c.fd, ioctlModeRmFB, unsafe.Pointer(&id))
+	return Ioctl(c.fd, IoctlRmFB, unsafe.Pointer(&id))
 }
 
 func (c *kmsCard) PageFlip(crtc, fb uint32, userData uint64) error {
 	f := drmModeCrtcPageFlip{CrtcID: crtc, FbID: fb, Flags: pageFlipEvent, UserData: userData}
-	return ioctl(c.fd, ioctlModePageFlip, unsafe.Pointer(&f))
+	return Ioctl(c.fd, ioctlModePageFlip, unsafe.Pointer(&f))
 }
 
 func (c *kmsCard) DirtyFB(fb uint32, clips []image.Rectangle) error {
@@ -314,11 +314,11 @@ func (c *kmsCard) DirtyFB(fb uint32, clips []image.Rectangle) error {
 		rects[i] = drmClipRect{uint16(r.Min.X), uint16(r.Min.Y), uint16(r.Max.X), uint16(r.Max.Y)}
 	}
 	d := drmModeFBDirtyCmd{FbID: fb, NumClips: uint32(len(rects)), ClipsPtr: address(&pin, rects)}
-	return ioctl(c.fd, ioctlModeDirtyFB, unsafe.Pointer(&d))
+	return Ioctl(c.fd, ioctlModeDirtyFB, unsafe.Pointer(&d))
 }
 
 func (c *kmsCard) cursor(cur drmModeCursor2) error {
-	return ioctl(c.fd, ioctlModeCursor2, unsafe.Pointer(&cur))
+	return Ioctl(c.fd, ioctlModeCursor2, unsafe.Pointer(&cur))
 }
 
 func (c *kmsCard) SetCursor(crtc, handle uint32, w, h int) error {

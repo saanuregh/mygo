@@ -273,13 +273,7 @@ func (rt *engine) pointerDown(x, y float32, button int, mods Modifiers, count in
 	if button == 0 && opts&pressSkipScrollbars == 0 && rt.scrollbarPress(chain, x, y) {
 		return
 	}
-	var target *state
-	for _, id := range chain {
-		if s := rt.states[id]; s != nil && s.flags&interactive != 0 {
-			target = s
-			break
-		}
-	}
+	target := rt.pressTarget(chain)
 	rt.pressFocus(chain, button)
 	if h := rt.handler(chain); h != nil && opts&pressSkipHandler == 0 && rt.pressHandler(h, x, y, button, mods, count) {
 		return

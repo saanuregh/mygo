@@ -7,15 +7,12 @@
 package libinput
 
 import (
-	"bytes"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -49,13 +46,6 @@ const (
 	axisVertical    = 0
 	axisHorizontal  = 1
 	axisSourceWheel = 1
-)
-
-const (
-	// wheelStep is the DIPs a notch of a wheel scrolls, as with evdev.
-	wheelStep = 50
-	// eviocgrab is _IOW('E', 0x90, int).
-	eviocgrab = 1<<30 | 4<<16 | 'E'<<8 | 0x90
 )
 
 // paths are what of the file system the source reads.
@@ -128,12 +118,7 @@ func newSource(p paths, lib *library, cal [6]float64) *source {
 	s := &source{
 		lib: lib, dir: p.inputDir, epfd: -1, ino: -1, opening: -1,
 		paths: map[string]uintptr{}, devices: map[uintptr]*device{},
-		grabFD: func(fd int) error {
-			if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), eviocgrab, 1); errno != 0 {
-				return errno
-			}
-			return nil
-		},
+		grabFD: drm.GrabDevice,
 	}
 	for i, v := range cal {
 		s.cal[i] = float32(v)
@@ -157,10 +142,10 @@ func (s *source) start() (err error) {
 	if s.epfd, err = syscall.EpollCreate1(syscall.EPOLL_CLOEXEC); err != nil {
 		return fmt.Errorf("mygo: cannot watch input: %w", err)
 	}
-	if err := s.watch(int(s.lib.getFD(s.li))); err != nil {
+	if err := drm.EpollAdd(s.epfd, int(s.lib.getFD(s.li))); err != nil {
 		return fmt.Errorf("mygo: cannot watch libinput: %w", err)
 	}
-	if err := s.watchDir(); err != nil {
+	if s.ino, err = drm.WatchInput(s.epfd, s.dir); err != nil {
 		log.Printf("mygo: input devices plugged in later are not seen: %v", err)
 	}
 	found, _ := filepath.Glob(filepath.Join(s.dir, "event*"))
@@ -177,28 +162,6 @@ func (s *source) start() (err error) {
 		}
 	}
 	return errNoDevices
-}
-
-func (s *source) watch(fd int) error {
-	ev := syscall.EpollEvent{Events: syscall.EPOLLIN, Fd: int32(fd)}
-	return syscall.EpollCtl(s.epfd, syscall.EPOLL_CTL_ADD, fd, &ev)
-}
-
-func (s *source) watchDir() error {
-	ino, err := syscall.InotifyInit1(syscall.IN_CLOEXEC | syscall.IN_NONBLOCK)
-	if err != nil {
-		return err
-	}
-	_, err = syscall.InotifyAddWatch(ino, s.dir, syscall.IN_CREATE|syscall.IN_ATTRIB|syscall.IN_DELETE)
-	if err == nil {
-		err = s.watch(ino)
-	}
-	if err != nil {
-		syscall.Close(ino)
-		return err
-	}
-	s.ino = ino
-	return nil
 }
 
 // add gives libinput the device at path, unless it has it. One it cannot
@@ -269,37 +232,13 @@ func (s *source) Dispatch(emit func(drm.RawEvent)) error {
 }
 
 func (s *source) hotplug() {
-	var buf [4096]byte
-	for {
-		n, err := syscall.Read(s.ino, buf[:])
-		if err == syscall.EINTR {
-			continue
+	drm.ReadHotplug(s.ino, s.dir, s.add, func(path string) {
+		if dev, ok := s.paths[path]; ok {
+			// Its state goes with the event libinput reports of it.
+			delete(s.paths, path)
+			s.lib.removeDevice(dev)
 		}
-		if err != nil || n <= 0 {
-			return
-		}
-		// struct inotify_event: wd, mask, cookie, len, then the name.
-		for b := buf[:n]; len(b) >= syscall.SizeofInotifyEvent; {
-			mask := binary.NativeEndian.Uint32(b[4:])
-			size := syscall.SizeofInotifyEvent + int(binary.NativeEndian.Uint32(b[12:]))
-			if size > len(b) {
-				break
-			}
-			name, _, _ := bytes.Cut(b[syscall.SizeofInotifyEvent:size], []byte{0})
-			b = b[size:]
-			if !strings.HasPrefix(string(name), "event") {
-				continue
-			}
-			path := filepath.Join(s.dir, string(name))
-			if mask&syscall.IN_DELETE == 0 {
-				s.add(path)
-			} else if dev, ok := s.paths[path]; ok {
-				// Its state goes with the event libinput reports of it.
-				delete(s.paths, path)
-				s.lib.removeDevice(dev)
-			}
-		}
-	}
+	})
 }
 
 func (s *source) handle(ev uintptr, emit func(drm.RawEvent)) {
@@ -426,7 +365,7 @@ func (s *source) scroll(typ int32, p uintptr, at time.Duration, emit func(drm.Ra
 	}
 	if wheel {
 		e.Precise = int(e.X)%120 != 0 || int(e.Y)%120 != 0
-		e.X, e.Y = e.X/120*wheelStep, e.Y/120*wheelStep
+		e.X, e.Y = e.X/120*drm.WheelStep, e.Y/120*drm.WheelStep
 	}
 	emit(e)
 }
@@ -434,10 +373,7 @@ func (s *source) scroll(typ int32, p uintptr, at time.Duration, emit func(drm.Ra
 // removed cancels the contacts of a device gone, lets go of its keys and
 // forgets it.
 func (s *source) removed(dev uintptr, d *device, emit func(drm.RawEvent)) {
-	var now syscall.Timespec
-	// CLOCK_MONOTONIC, the clock of libinput's events.
-	syscall.Syscall(syscall.SYS_CLOCK_GETTIME, 1, uintptr(unsafe.Pointer(&now)), 0)
-	at := time.Duration(now.Nano())
+	at := drm.Monotonic()
 	for _, c := range d.touches {
 		emit(drm.RawEvent{Kind: drm.RawTouchCancel, Time: at, TouchID: c.id, X: c.x, Y: c.y})
 	}

@@ -40,8 +40,8 @@ const (
 	// keyBytes holds a bit for every key code.
 	keyBytes = 96
 
-	// wheelStep is the DIPs a notch of a wheel scrolls, as GTK's.
-	wheelStep = 50
+	// WheelStep is the DIPs a notch of a wheel scrolls, as GTK's.
+	WheelStep = 50
 	maxSlots  = 64
 )
 
@@ -296,7 +296,10 @@ func (d *decoder) keyEvent(at time.Duration, code uint32, value int32, emit func
 	}
 	if code == btnTouch {
 		if d.touchscreen() && d.single {
-			d.slots[0].tracking = map[bool]int32{true: 0, false: -1}[value != 0]
+			d.slots[0].tracking = -1
+			if value != 0 {
+				d.slots[0].tracking = 0
+			}
 		}
 		return
 	}
@@ -391,7 +394,7 @@ func (d *decoder) report(at time.Duration, emit func(RawEvent)) {
 		// A wheel turned away scrolls toward the top of the content.
 		emit(RawEvent{
 			Kind: RawPointerScroll, Time: at,
-			X: float64(d.hwheel) / 120 * wheelStep, Y: float64(-d.wheel) / 120 * wheelStep,
+			X: float64(d.hwheel) / 120 * WheelStep, Y: float64(-d.wheel) / 120 * WheelStep,
 			Precise: d.wheel%120 != 0 || d.hwheel%120 != 0,
 		})
 		d.wheel, d.hwheel = 0, 0

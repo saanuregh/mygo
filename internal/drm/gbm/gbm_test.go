@@ -13,6 +13,7 @@ import (
 	"unsafe"
 
 	"github.com/egoist/mygo/internal/drm"
+	"github.com/egoist/mygo/internal/gpu"
 	"github.com/egoist/mygo/internal/platform"
 )
 
@@ -50,11 +51,11 @@ func TestDRMModeFBCmd2ABI(t *testing.T) {
 		{"pitches", unsafe.Offsetof(f.Pitches), 36},
 		{"offsets", unsafe.Offsetof(f.Offsets), 52},
 		{"modifier", unsafe.Offsetof(f.Modifier), 72},
-		{"fb_cmd size", unsafe.Sizeof(fbCmd{}), 28},
+		{"fb_cmd size", unsafe.Sizeof(drm.FBCmd{}), 28},
 		// The numbers of drm.h, on every architecture of the build.
 		{"ADDFB2", ioctlAddFB2, 0xc06864b8},
-		{"ADDFB", ioctlAddFB, 0xc01c64ae},
-		{"RMFB", ioctlRmFB, 0xc00464af},
+		{"ADDFB", drm.IoctlAddFB, 0xc01c64ae},
+		{"RMFB", drm.IoctlRmFB, 0xc00464af},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s = %#x, want %#x", c.name, c.got, c.want)
@@ -101,7 +102,7 @@ func TestSoftwareRenderer(t *testing.T) {
 		"llvmpipe (LLVM 19.1, 256 bits)": true, "softpipe": true, "SWRast": true, "Software Rasterizer": true,
 		"Mali-G52 (Panfrost)": false, "V3D 4.2.14": false, "Mesa Intel(R) UHD Graphics": false,
 	} {
-		if softwareRenderer(name) != want {
+		if gpu.SoftwareRenderer(name) != want {
 			t.Errorf("softwareRenderer(%q) = %v", name, !want)
 		}
 	}
@@ -190,12 +191,12 @@ func (f *fake) ioctl(_ int, request uintptr, arg unsafe.Pointer) error {
 		f.fbs++
 		c.FbID = f.fbs
 		f.log = append(f.log, fmt.Sprintf("addfb2 %d×%d %#x handle %d pitch %d", c.Width, c.Height, c.PixelFormat, c.Handles[0], c.Pitches[0]))
-	case ioctlAddFB:
-		c := (*fbCmd)(arg)
+	case drm.IoctlAddFB:
+		c := (*drm.FBCmd)(arg)
 		f.fbs++
 		c.FbID = f.fbs
 		f.log = append(f.log, fmt.Sprintf("addfb depth %d bpp %d handle %d", c.Depth, c.Bpp, c.Handle))
-	case ioctlRmFB:
+	case drm.IoctlRmFB:
 		f.log = append(f.log, fmt.Sprintf("rmfb %d", *(*uint32)(arg)))
 	default:
 		return syscall.ENOTTY

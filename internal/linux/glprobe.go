@@ -6,11 +6,11 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+	"github.com/egoist/mygo/internal/gpu"
 )
 
 // Surfaces draw with OpenGL only where it runs on a GPU. A software
@@ -74,23 +74,13 @@ func gpuGL() bool {
 		switch {
 		case err != "":
 			log.Printf("mygo: native UI draws without the GPU: %s", err)
-		case softwareGL(renderer):
+		case gpu.SoftwareRenderer(renderer):
 			log.Printf("mygo: native UI draws without the GPU: OpenGL draws on the CPU (%s)", renderer)
 		default:
 			glProbe.gpu = true
 		}
 	})
 	return glProbe.gpu
-}
-
-func softwareGL(renderer string) bool {
-	r := strings.ToLower(renderer)
-	for _, s := range []string{"llvmpipe", "softpipe", "swrast", "software rasterizer"} {
-		if strings.Contains(r, s) {
-			return true
-		}
-	}
-	return false
 }
 
 // gdkGL holds GDK's functions of OpenGL contexts.

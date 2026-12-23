@@ -3,8 +3,6 @@
 package drm
 
 import (
-	"os"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/internal/platform"
@@ -61,13 +59,7 @@ func (app) OpenedAtLogin() bool                               { return false }
 func (app) Package() (platform.PackageInfo, bool)             { return platform.PackageInfo{}, false }
 
 func (app) Locale() string {
-	for _, env := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
-		if v := os.Getenv(env); v != "" && v != "C" && v != "POSIX" {
-			v, _, _ = strings.Cut(v, ".")
-			return strings.ReplaceAll(v, "_", "-")
-		}
-	}
-	return "en-US"
+	return platform.EnvLocale()
 }
 
 type dialogs struct{}

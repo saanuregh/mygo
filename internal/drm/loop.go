@@ -35,7 +35,7 @@ func drainFD(fd int) {
 	_, _ = syscall.Read(fd, b[:])
 }
 
-func epollAdd(epfd, fd int) error {
+func EpollAdd(epfd, fd int) error {
 	ev := syscall.EpollEvent{Events: syscall.EPOLLIN, Fd: int32(fd)}
 	return syscall.EpollCtl(epfd, syscall.EPOLL_CTL_ADD, fd, &ev)
 }
@@ -45,8 +45,8 @@ func epollRemove(epfd, fd int) {
 	_ = syscall.EpollCtl(epfd, syscall.EPOLL_CTL_DEL, fd, (*syscall.EpollEvent)(unsafe.Pointer(&ev)))
 }
 
-// monotonic is the time of the clock input events carry.
-func monotonic() time.Duration {
+// Monotonic is the time of the clock input events carry.
+func Monotonic() time.Duration {
 	var ts syscall.Timespec
 	_, _, errno := syscall.Syscall(syscall.SYS_CLOCK_GETTIME, clockMono, uintptr(unsafe.Pointer(&ts)), 0)
 	if errno != 0 {

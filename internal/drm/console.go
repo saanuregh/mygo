@@ -126,14 +126,14 @@ func terminalNumber(dev uint64) int {
 
 func isConsole(fd int) bool {
 	var mode int32
-	return ioctl(fd, kdGetMode, unsafe.Pointer(&mode)) == nil
+	return Ioctl(fd, kdGetMode, unsafe.Pointer(&mode)) == nil
 }
 
 func (c *vtConsole) Number() int { return c.num }
 
 func (c *vtConsole) Active() (bool, error) {
 	var s vtStat
-	err := ioctl(c.fd, vtGetState, unsafe.Pointer(&s))
+	err := Ioctl(c.fd, vtGetState, unsafe.Pointer(&s))
 	return int(s.Active) == c.num, err
 }
 
@@ -141,7 +141,7 @@ func (c *vtConsole) Activate(n int) error { return ioctlInt(c.fd, vtActivate, ui
 func (c *vtConsole) WaitActive() error    { return ioctlInt(c.fd, vtWaitActive, uintptr(c.num)) }
 
 func (c *vtConsole) Graphics(notify func(release bool)) error {
-	if err := ioctl(c.fd, kdGetKbd, unsafe.Pointer(&c.kbdMode)); err != nil {
+	if err := Ioctl(c.fd, kdGetKbd, unsafe.Pointer(&c.kbdMode)); err != nil {
 		return err
 	}
 	if c.kbdMode == kOff {
@@ -158,7 +158,7 @@ func (c *vtConsole) Graphics(notify func(release bool)) error {
 		}
 	}()
 	mode := vtMode{Mode: vtProcess, Relsig: int16(releaseSignal), Acqsig: int16(acquireSignal)}
-	err := ioctl(c.fd, vtSetMode, unsafe.Pointer(&mode))
+	err := Ioctl(c.fd, vtSetMode, unsafe.Pointer(&mode))
 	if err == nil {
 		err = ioctlInt(c.fd, kdSetMode, kdGraphics)
 	}
@@ -181,7 +181,7 @@ func (c *vtConsole) Restore() error {
 		first = err
 	}
 	mode := vtMode{Mode: vtAuto}
-	if err := ioctl(c.fd, vtSetMode, unsafe.Pointer(&mode)); first == nil {
+	if err := Ioctl(c.fd, vtSetMode, unsafe.Pointer(&mode)); first == nil {
 		first = err
 	}
 	signal.Stop(c.signals)

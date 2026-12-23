@@ -19,8 +19,8 @@ const drmMagic = 'd'
 
 func ioc(dir, typ, nr, size uintptr) uintptr { return dir<<30 | size<<16 | typ<<8 | nr }
 
-// ioctl calls request with a pointer argument, again while interrupted.
-func ioctl(fd int, request uintptr, arg unsafe.Pointer) error {
+// Ioctl calls request with a pointer argument, again while interrupted.
+func Ioctl(fd int, request uintptr, arg unsafe.Pointer) error {
 	for {
 		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), request, uintptr(arg))
 		switch errno {
@@ -33,7 +33,7 @@ func ioctl(fd int, request uintptr, arg unsafe.Pointer) error {
 	}
 }
 
-// ioctlInt is ioctl for requests whose argument is a number.
+// ioctlInt is Ioctl for requests whose argument is a number.
 func ioctlInt(fd int, request, value uintptr) error {
 	for {
 		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), request, value)

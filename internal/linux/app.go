@@ -5,7 +5,6 @@ package linux
 import (
 	"errors"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -286,13 +285,7 @@ func (a appController) ShowAboutPanel(o platform.AboutPanelOptions) {
 }
 
 func (a appController) Locale() string {
-	for _, env := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
-		if v := os.Getenv(env); v != "" && v != "C" && v != "POSIX" {
-			v, _, _ = strings.Cut(v, ".")
-			return strings.ReplaceAll(v, "_", "-")
-		}
-	}
-	return "en-US"
+	return platform.EnvLocale()
 }
 
 func (a appController) Package() (platform.PackageInfo, bool) { return platform.PackageInfo{}, false }

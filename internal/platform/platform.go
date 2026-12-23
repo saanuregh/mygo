@@ -14,6 +14,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -201,6 +202,18 @@ func (d LinuxDisplay) WithEnv(getenv func(string) string) (LinuxDisplay, error) 
 		return LinuxDisplay{}, fmt.Errorf("mygo: invalid Linux input driver %q (want %q, %q, or %q)", out.Input, LinuxInputAuto, LinuxInputLibinput, LinuxInputEvdev)
 	}
 	return out, nil
+}
+
+// EnvLocale returns the locale the environment names, as "en-US", for the
+// Linux backends.
+func EnvLocale() string {
+	for _, env := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+		if v := os.Getenv(env); v != "" && v != "C" && v != "POSIX" {
+			v, _, _ = strings.Cut(v, ".")
+			return strings.ReplaceAll(v, "_", "-")
+		}
+	}
+	return "en-US"
 }
 
 // AppOptions configures Backend.Init.

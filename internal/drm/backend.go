@@ -153,7 +153,7 @@ func newBackend(d Drivers, sys system) *Backend {
 	var err error
 	if b.wake, err = eventfd(); err == nil {
 		if b.epfd, err = syscall.EpollCreate1(syscall.EPOLL_CLOEXEC); err == nil {
-			err = epollAdd(b.epfd, b.wake)
+			err = EpollAdd(b.epfd, b.wake)
 		}
 	}
 	b.setupErr = err
@@ -208,7 +208,7 @@ func (b *Backend) Init(h platform.AppHandler, opts platform.AppOptions) error {
 		err = b.sys.checkInput()
 	}
 	if err == nil {
-		err = epollAdd(b.epfd, c.FD())
+		err = EpollAdd(b.epfd, c.FD())
 	}
 	if err != nil {
 		c.Close()
@@ -296,7 +296,7 @@ func (b *Backend) acquireDisplay() error {
 func (b *Backend) openInput() {
 	src, err := b.sys.openInput(b.cfg, b.term == nil)
 	if err == nil {
-		if err = epollAdd(b.epfd, src.FD()); err != nil {
+		if err = EpollAdd(b.epfd, src.FD()); err != nil {
 			src.Close()
 		}
 	}

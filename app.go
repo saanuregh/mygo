@@ -29,19 +29,19 @@ const (
 // Application controls the event loop and the lifecycle of the process.
 // Use the App singleton.
 type Application struct {
-	mu        sync.Mutex
+	mu           sync.Mutex
 	name         string
 	version      string
 	policy       ActivationPolicy
 	linuxDisplay LinuxDisplay
 	running      bool
-	ready     bool
-	readyCh   chan struct{}
-	whenReady []func()
-	menu      *Menu
-	menuSet   bool
-	paths     map[PathName]string
-	finished  sync.Once
+	ready        bool
+	readyCh      chan struct{}
+	whenReady    []func()
+	menu         *Menu
+	menuSet      bool
+	paths        map[PathName]string
+	finished     sync.Once
 
 	// quitting is only touched on the main thread.
 	quitting    bool

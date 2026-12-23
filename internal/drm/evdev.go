@@ -3,15 +3,12 @@
 package drm
 
 import (
-	"bytes"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -43,7 +40,7 @@ const (
 type evdevFile struct{ fd int }
 
 func (f evdevFile) read(request uintptr, b []byte) error {
-	return ioctl(f.fd, request, unsafe.Pointer(&b[0]))
+	return Ioctl(f.fd, request, unsafe.Pointer(&b[0]))
 }
 
 func (f evdevFile) bits(request func(n int) uintptr, n int) bitset {
@@ -63,7 +60,7 @@ func (f evdevFile) capabilities() evCaps {
 
 func (f evdevFile) absState(code uint16) (absInfo, error) {
 	var a absInfo
-	err := ioctl(f.fd, eviocgabs(code), unsafe.Pointer(&a))
+	err := Ioctl(f.fd, eviocgabs(code), unsafe.Pointer(&a))
 	return a, err
 }
 
@@ -71,7 +68,7 @@ func (f evdevFile) mtSlots(code uint16, n int) ([]int32, error) {
 	// The request is the code, followed by room for a value per slot.
 	b := make([]int32, n+1)
 	b[0] = int32(code)
-	err := ioctl(f.fd, eviocgmtslots(4*len(b)), unsafe.Pointer(&b[0]))
+	err := Ioctl(f.fd, eviocgmtslots(4*len(b)), unsafe.Pointer(&b[0]))
 	return b[1:], err
 }
 
@@ -105,16 +102,8 @@ func newEvdevSource(dir, udev string, cal [6]float64) (*evdevSource, error) {
 	if s.epfd, err = syscall.EpollCreate1(syscall.EPOLL_CLOEXEC); err != nil {
 		return nil, fmt.Errorf("mygo: cannot watch input: %w", err)
 	}
-	if ino, err := syscall.InotifyInit1(syscall.IN_CLOEXEC | syscall.IN_NONBLOCK); err != nil {
+	if s.ino, err = WatchInput(s.epfd, dir); err != nil {
 		log.Printf("mygo: input devices plugged in later are not seen: %v", err)
-	} else if _, err := syscall.InotifyAddWatch(ino, dir, syscall.IN_CREATE|syscall.IN_ATTRIB|syscall.IN_DELETE); err != nil {
-		syscall.Close(ino)
-		log.Printf("mygo: input devices plugged in later are not seen: %v", err)
-	} else if err := epollAdd(s.epfd, ino); err != nil {
-		syscall.Close(ino)
-		log.Printf("mygo: input devices plugged in later are not seen: %v", err)
-	} else {
-		s.ino = ino
 	}
 	paths, _ := filepath.Glob(filepath.Join(dir, "event*"))
 	for _, p := range paths {
@@ -169,14 +158,14 @@ func (s *evdevSource) open(path string) {
 		return
 	}
 	clock := int32(clockMono)
-	if err := ioctl(fd, eviocsclockid, unsafe.Pointer(&clock)); err != nil {
+	if err := Ioctl(fd, eviocsclockid, unsafe.Pointer(&clock)); err != nil {
 		log.Printf("mygo: %s keeps the wall clock: %v", path, err)
 	}
 	s.describe(&cfg, f, caps)
 	d := &evDevice{evdevFile: f, path: path}
 	d.decoder = newDecoder(cfg, f, &s.ids)
 	d.decoder.prime()
-	if err := epollAdd(s.epfd, fd); err != nil {
+	if err := EpollAdd(s.epfd, fd); err != nil {
 		log.Printf("mygo: cannot watch %s: %v", path, err)
 		syscall.Close(fd)
 		return
@@ -240,7 +229,7 @@ func (s *evdevSource) GrabKeyboards() {
 }
 
 func (s *evdevSource) remove(d *evDevice, emit func(RawEvent)) {
-	d.decoder.release(monotonic(), emit)
+	d.decoder.release(Monotonic(), emit)
 	delete(s.devices, d.fd)
 	syscall.Close(d.fd) // which takes it out of the epoll and lets go of it
 }
@@ -290,39 +279,13 @@ func (s *evdevSource) read(d *evDevice, emit func(RawEvent)) {
 }
 
 func (s *evdevSource) hotplug(emit func(RawEvent)) {
-	var buf [4096]byte
-	for {
-		n, err := syscall.Read(s.ino, buf[:])
-		if err == syscall.EINTR {
-			continue
-		}
-		if err != nil || n <= 0 {
-			return
-		}
-		// struct inotify_event: wd, mask, cookie, len, then the name.
-		for b := buf[:n]; len(b) >= syscall.SizeofInotifyEvent; {
-			mask := binary.NativeEndian.Uint32(b[4:])
-			size := syscall.SizeofInotifyEvent + int(binary.NativeEndian.Uint32(b[12:]))
-			if size > len(b) {
-				break
-			}
-			name, _, _ := bytes.Cut(b[syscall.SizeofInotifyEvent:size], []byte{0})
-			b = b[size:]
-			if !strings.HasPrefix(string(name), "event") {
-				continue
-			}
-			path := filepath.Join(s.dir, string(name))
-			if mask&syscall.IN_DELETE == 0 {
-				s.open(path)
-				continue
-			}
-			for _, d := range s.devices {
-				if d.path == path {
-					s.remove(d, emit)
-				}
+	ReadHotplug(s.ino, s.dir, s.open, func(path string) {
+		for _, d := range s.devices {
+			if d.path == path {
+				s.remove(d, emit)
 			}
 		}
-	}
+	})
 }
 
 func (s *evdevSource) Close() {

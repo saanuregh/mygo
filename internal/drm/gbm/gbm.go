@@ -11,11 +11,10 @@ import (
 	"image"
 	"log"
 	"os"
-	"strings"
-	"syscall"
 	"unsafe"
 
 	"github.com/egoist/mygo/internal/drm"
+	"github.com/egoist/mygo/internal/gpu"
 	"github.com/egoist/mygo/internal/platform"
 )
 
@@ -47,19 +46,9 @@ const (
 	eglContextMinorVersion = 0x30FB
 )
 
-// The ioctls of drm_mode.h the presenter makes.
-var (
-	ioctlAddFB  = drmIOWR(0xae, unsafe.Sizeof(fbCmd{}))
-	ioctlRmFB   = drmIOWR(0xaf, unsafe.Sizeof(uint32(0)))
-	ioctlAddFB2 = drmIOWR(0xb8, unsafe.Sizeof(fbCmd2{}))
-)
-
-func drmIOWR(nr, size uintptr) uintptr { return 3<<30 | size<<16 | 'd'<<8 | nr }
-
-// fbCmd is drm_mode_fb_cmd.
-type fbCmd struct {
-	FbID, Width, Height, Pitch, Bpp, Depth, Handle uint32
-}
+// ioctlAddFB2 is the one ioctl of drm_mode.h the presenter makes that
+// package drm does not.
+var ioctlAddFB2 = drm.IOWR(0xb8, unsafe.Sizeof(fbCmd2{}))
 
 // fbCmd2 is drm_mode_fb_cmd2, padded as 64-bit C pads it.
 type fbCmd2 struct {
@@ -67,19 +56,6 @@ type fbCmd2 struct {
 	Handles, Pitches, Offsets               [4]uint32
 	_                                       uint32
 	Modifier                                [4]uint64
-}
-
-func ioctl(fd int, request uintptr, arg unsafe.Pointer) error {
-	for {
-		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), request, uintptr(arg))
-		switch errno {
-		case 0:
-			return nil
-		case syscall.EINTR, syscall.EAGAIN:
-		default:
-			return errno
-		}
-	}
 }
 
 type presenter struct {
@@ -112,7 +88,7 @@ func Open(drmFD int, physW, physH, rot int) (drm.Presenter, error) {
 	if err != nil {
 		return nil, err
 	}
-	p, err := open(lib, ioctl, drmFD, physW, physH, rot)
+	p, err := open(lib, drm.Ioctl, drmFD, physW, physH, rot)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +145,7 @@ func open(lib *library, ioctl func(int, uintptr, unsafe.Pointer) error, fd, phys
 		return p, err
 	}
 	name := goString(lib.getString(glRenderer))
-	if softwareRenderer(name) && os.Getenv("MYGO_GPU_SW") != "1" {
+	if gpu.SoftwareRenderer(name) && os.Getenv("MYGO_GPU_SW") != "1" {
 		return p, fmt.Errorf("%w (%s)", errSoftware, name)
 	}
 	if rot != 0 {
@@ -221,16 +197,6 @@ func pickConfig(configs []uintptr, visual func(config uintptr) (uint32, bool)) (
 		}
 	}
 	return 0, 0, false
-}
-
-func softwareRenderer(name string) bool {
-	name = strings.ToLower(name)
-	for _, s := range []string{"llvmpipe", "softpipe", "swrast", "software rasterizer"} {
-		if strings.Contains(name, s) {
-			return true
-		}
-	}
-	return false
 }
 
 func goString(p *byte) string {
@@ -312,8 +278,8 @@ func (p *presenter) addFramebuffer(bo uintptr) (uint32, error) {
 	err := p.ioctl(p.fd, ioctlAddFB2, unsafe.Pointer(&f))
 	fb := f.FbID
 	if err != nil {
-		old := fbCmd{Width: uint32(p.w), Height: uint32(p.h), Pitch: pitch, Bpp: 32, Depth: 24, Handle: handle}
-		if p.ioctl(p.fd, ioctlAddFB, unsafe.Pointer(&old)) != nil {
+		old := drm.FBCmd{Width: uint32(p.w), Height: uint32(p.h), Pitch: pitch, Bpp: 32, Depth: 24, Handle: handle}
+		if p.ioctl(p.fd, drm.IoctlAddFB, unsafe.Pointer(&old)) != nil {
 			return 0, fmt.Errorf("mygo: cannot make a framebuffer of the GPU's buffer: %w", err)
 		}
 		fb = old.FbID
@@ -340,7 +306,7 @@ func (p *presenter) MarkAllStale() {}
 // called again.
 func (p *presenter) Close() {
 	for _, fb := range p.framebuffers {
-		if err := p.ioctl(p.fd, ioctlRmFB, unsafe.Pointer(&fb)); err != nil {
+		if err := p.ioctl(p.fd, drm.IoctlRmFB, unsafe.Pointer(&fb)); err != nil {
 			log.Printf("mygo: cannot remove a framebuffer: %v", err)
 		}
 	}
