@@ -28,12 +28,14 @@ func (e *gotextEngine) glyph(f *Font, id uint32, scale, dx float32, _ Shade, _ b
 		return bitmap{}
 	}
 	ppem := f.Size * scale
-	if paint, ok := face.face.GlyphDataColor(gid); ok {
-		if layers, ok := paint.Paint.(tables.PaintColrLayersResolved); ok && len(face.face.CPAL) > 0 {
-			return e.layers(face, layers, ppem, dx)
+	if face.src.hasColor {
+		if paint, ok := face.face.GlyphDataColor(gid); ok {
+			if layers, ok := paint.Paint.(tables.PaintColrLayersResolved); ok {
+				return e.layers(face, layers, ppem, dx)
+			}
 		}
 	}
-	if len(face.face.BitmapSizes()) > 0 {
+	if face.src.hasBitmaps {
 		if b, ok := face.bitmap(gid, ppem, dx); ok {
 			return b
 		}

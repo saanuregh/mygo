@@ -14,6 +14,7 @@ import (
 	"github.com/go-text/typesetting/font"
 	ot "github.com/go-text/typesetting/font/opentype"
 	"github.com/go-text/typesetting/fontscan"
+	"github.com/go-text/typesetting/language"
 	"github.com/go-text/typesetting/shaping"
 	"golang.org/x/image/math/fixed"
 )
@@ -44,6 +45,16 @@ type gotextEngine struct {
 	segmenter shaping.Segmenter
 	wrapper   shaping.LineWrapper
 	raster    vec.Rasterizer
+
+	// Reusable per-shape scratch buffers, owned by the System lock.
+	outs      []shaping.Output
+	visual    []shaping.Output
+	fonts     []*Font
+	advances  []fixed.Int26_6
+	openType  []shaping.FontFeature
+	presented []rune
+	shaped    []rune
+	res       resolver
 }
 
 type sizeKey struct {
@@ -146,10 +157,23 @@ func (e *gotextEngine) shape(text []rune, style Style, spans []Span, width float
 		direction = di.DirectionRTL
 	}
 	outs, fonts := e.shapeRuns(text, style, spans, direction)
+	defer func() {
+		clear(e.outs)
+		e.outs = e.outs[:0]
+		clear(e.visual)
+		e.visual = e.visual[:0]
+	}()
+
+	// Without a wrap width or mandatory line break, a single run or an
+	// all-LTR line needs neither line wrapping nor visual reordering.
+	if width <= 0 && !hasLineBreak(text) && (len(outs) == 1 || (!rtl && allLTR(outs))) {
+		lineMark := len(e.lines)
+		return e.addLine(lineMark, e.emitLine(outs, fonts, len(text)))
+	}
 
 	// The wrapper leaves only the last space of a line out of its width:
 	// give it all the advance of the spaces before it, which all hang.
-	var advances []fixed.Int26_6
+	advances := e.advances[:0]
 	for i := range outs {
 		glyphs := outs[i].Glyphs
 		last := -1 // the space before, in logical order
@@ -171,6 +195,7 @@ func (e *gotextEngine) shape(text []rune, style Style, spans []Span, width float
 		}
 		outs[i].RecomputeAdvance()
 	}
+	e.advances = advances
 
 	limit := fixed.Int26_6(math.MaxInt32 / 2)
 	if width > 0 {
@@ -193,62 +218,179 @@ func (e *gotextEngine) shape(text []rune, style Style, spans []Span, width float
 
 	lineMark := len(e.lines)
 	var lines []shapedLine
-	var visual []shaping.Output
+	visual := e.visual[:0]
 	for _, wl := range wrapped {
 		if len(wl) == 0 {
 			continue
 		}
 		visual = append(visual[:0], wl...)
-		slices.SortStableFunc(visual, func(a, b shaping.Output) int { return cmp.Compare(a.VisualIndex, b.VisualIndex) })
-		line := shapedLine{start: len(text)}
-		runMark := len(e.runs)
-		x := float32(0)
-		for _, out := range visual {
-			start, end := out.Runes.Offset, out.Runes.Offset+out.Runes.Count
-			line.start, line.end = min(line.start, start), max(line.end, end)
-			f := fonts[start]
-			glyphs := e.glyphRoom(len(out.Glyphs))
-			for j, g := range out.Glyphs {
-				advance := float32(g.Advance) / 64
-				glyphs[j] = Glyph{
-					Font: f, ID: uint32(g.GlyphID),
-					X: x + float32(g.XOffset)/64, Y: -float32(g.YOffset) / 64,
-					Advance: advance,
-					Cluster: g.ClusterIndex, RTL: out.Direction.Progression() == di.TowardTopLeft,
-				}
-				x += advance
-			}
-			line.runs = e.addRun(runMark, shapedRun{font: f, start: start, end: end, glyphs: glyphs})
+		if len(visual) > 1 {
+			slices.SortStableFunc(visual, func(a, b shaping.Output) int { return cmp.Compare(a.VisualIndex, b.VisualIndex) })
 		}
-		lines = e.addLine(lineMark, line)
+		lines = e.addLine(lineMark, e.emitLine(visual, fonts, len(text)))
 	}
+	e.visual = visual
 	return lines
+}
+
+func hasLineBreak(text []rune) bool {
+	for _, r := range text {
+		switch r {
+		case '\n', '\r', '\v', '\f', '\u0085', '\u2028', '\u2029':
+			return true
+		}
+	}
+	return false
+}
+
+func allLTR(outs []shaping.Output) bool {
+	for i := range outs {
+		if outs[i].Direction.Progression() == di.TowardTopLeft {
+			return false
+		}
+	}
+	return true
+}
+
+func (e *gotextEngine) emitLine(visual []shaping.Output, fonts []*Font, textLen int) shapedLine {
+	line := shapedLine{start: textLen}
+	runMark := len(e.runs)
+	x := float32(0)
+	for _, out := range visual {
+		start, end := out.Runes.Offset, out.Runes.Offset+out.Runes.Count
+		line.start, line.end = min(line.start, start), max(line.end, end)
+		f := fonts[start]
+		glyphs := e.glyphRoom(len(out.Glyphs))
+		rtl := out.Direction.Progression() == di.TowardTopLeft
+		for j, g := range out.Glyphs {
+			advance := float32(g.Advance) / 64
+			glyphs[j] = Glyph{
+				Font: f, ID: uint32(g.GlyphID),
+				X: x + float32(g.XOffset)/64, Y: -float32(g.YOffset) / 64,
+				Advance: advance,
+				Cluster: g.ClusterIndex, RTL: rtl,
+			}
+			x += advance
+		}
+		line.runs = e.addRun(runMark, shapedRun{font: f, start: start, end: end, glyphs: glyphs})
+	}
+	return line
+}
+
+// asciiScript checks whether text is plain printable ASCII covered by primary,
+// which is always one LTR segment of Latin (if any letters) or Common script.
+func asciiScript(text []rune, primary *gtFace) (language.Script, bool) {
+	script := language.Common
+	for _, r := range text {
+		if r < 0x20 || r >= 0x7f || !primary.covers(r) {
+			return 0, false
+		}
+		if r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' {
+			script = language.Latin
+		}
+	}
+	return script, true
+}
+
+func (e *gotextEngine) openTypeFeatures(spec string) []shaping.FontFeature {
+	if spec == "" {
+		return nil
+	}
+	out := e.openType[:0]
+	for _, f := range features(spec) {
+		out = append(out, shaping.FontFeature{Tag: ot.Tag(binary.BigEndian.Uint32(f.tag[:])), Value: f.value})
+	}
+	e.openType = out
+	return out
+}
+
+func (e *gotextEngine) shapeInput(in shaping.Input, face *gtFace, s Style, text []rune, fonts []*Font, pen *fixed.Int26_6) shaping.Output {
+	upem := upemOf(face)
+	// go-text rounds sizes up to whole numbers: shape in font units and scale here.
+	in.Size = fixed.I(int(upem))
+	out := face.shaper.Shape(in)
+	k, spacing := s.FontSize()/upem, toFixed(s.LetterSpacing)
+	for j := range out.Glyphs {
+		g := &out.Glyphs[j]
+		r := text[g.ClusterIndex]
+		g.Advance = toFixed(float32(g.Advance) / 64 * k)
+		g.XOffset = toFixed(float32(g.XOffset) / 64 * k)
+		g.YOffset = toFixed(float32(g.YOffset) / 64 * k)
+		if r == '\t' && g.Advance > 0 {
+			stop := 8 * g.Advance
+			g.Advance = stop - *pen%stop
+		}
+		// Spacing goes after each cluster.
+		if j+1 == len(out.Glyphs) || out.Glyphs[j+1].ClusterIndex != g.ClusterIndex {
+			g.Advance += spacing
+		}
+		*pen += g.Advance
+		// The wrapper takes glyphs without a width for spaces.
+		g.Width = 1
+		if breaks(r) {
+			g.Width = 0
+		}
+	}
+	out.RecomputeAdvance()
+	f := e.sized(face, s.FontSize())
+	// A line may start within the run.
+	for j := in.RunStart; j < in.RunEnd; j++ {
+		fonts[j] = f
+	}
+	return out
 }
 
 // shapeRuns shapes a paragraph into runs of one direction, script, span and
 // face, in logical order, their glyphs in DIPs, and returns the Font of
 // each run at the index of its first rune.
 func (e *gotextEngine) shapeRuns(text []rune, style Style, spans []Span, direction di.Direction) ([]shaping.Output, []*Font) {
+	if cap(e.fonts) < len(text) {
+		e.fonts = make([]*Font, len(text))
+	} else {
+		e.fonts = e.fonts[:len(text)]
+	}
+	fonts := e.fonts
+	outs := e.outs[:0]
+	pen := fixed.Int26_6(0)
+
+	// Fast path for plain printable ASCII LTR strings without spans: one
+	// segment, one face, no bidi or script segmentation needed.
+	if direction == di.DirectionLTR && len(spans) == 0 {
+		primary := e.primary(style)
+		if script, ok := asciiScript(text, primary); ok {
+			in := shaping.Input{
+				Text:         text,
+				RunEnd:       len(text),
+				Direction:    di.DirectionLTR,
+				Face:         primary.face,
+				Script:       script,
+				FontFeatures: e.openTypeFeatures(style.Features),
+			}
+			outs = append(outs, e.shapeInput(in, primary, style, text, fonts, &pen))
+			e.outs = outs
+			return outs, fonts
+		}
+	}
+
 	// Tabs shape as spaces, which advance to the next stop below.
 	shaped := text
 	if slices.Contains(text, '\t') {
-		shaped = slices.Clone(text)
+		shaped = append(e.shaped[:0], text...)
 		for i, r := range shaped {
 			if r == '\t' {
 				shaped[i] = ' '
 			}
 		}
+		e.shaped = shaped
 	}
-	var presented []rune
+	presented := e.presented[:0]
 	for i := 1; i < len(text); i++ {
 		if text[i] == '\ufe0f' && text[i-1] >= 0x80 {
 			presented = append(presented, text[i-1])
 		}
 	}
+	e.presented = presented
 	input := shaping.Input{Text: shaped, RunEnd: len(shaped), Direction: direction}
-	fonts := make([]*Font, len(text))
-	var outs []shaping.Output
-	pen := fixed.Int26_6(0)
 	for _, segment := range e.segmenter.Split(input, noFaces{}) {
 		from := 0
 		// The spans, then what is left after them.
@@ -263,51 +405,17 @@ func (e *gotextEngine) shapeRuns(text []rune, style Style, spans []Span, directi
 			if piece.RunStart >= piece.RunEnd {
 				continue
 			}
-			faces := &resolver{e: e, style: s, primary: e.primary(s), script: piece.Script, presented: presented}
-			var openType []shaping.FontFeature
-			for _, f := range features(s.Features) {
-				openType = append(openType, shaping.FontFeature{Tag: ot.Tag(binary.BigEndian.Uint32(f.tag[:])), Value: f.value})
-			}
-			for _, in := range shaping.SplitByFace(piece, faces) {
+			e.res = resolver{e: e, style: s, primary: e.primary(s), script: piece.Script, presented: presented}
+			openType := e.openTypeFeatures(s.Features)
+			for _, in := range shaping.SplitByFace(piece, &e.res) {
 				face := e.byFace[in.Face]
-				upem := upemOf(face)
-				// go-text rounds sizes up to whole numbers: shape in font
-				// units and scale here.
-				in.Size = fixed.I(int(upem))
 				in.FontFeatures = openType
-				out := face.shaper.Shape(in)
-				k, spacing := s.FontSize()/upem, toFixed(s.LetterSpacing)
-				for j := range out.Glyphs {
-					g := &out.Glyphs[j]
-					r := text[g.ClusterIndex]
-					g.Advance = toFixed(float32(g.Advance) / 64 * k)
-					g.XOffset = toFixed(float32(g.XOffset) / 64 * k)
-					g.YOffset = toFixed(float32(g.YOffset) / 64 * k)
-					if r == '\t' && g.Advance > 0 {
-						stop := 8 * g.Advance
-						g.Advance = stop - pen%stop
-					}
-					// Spacing goes after each cluster.
-					if j+1 == len(out.Glyphs) || out.Glyphs[j+1].ClusterIndex != g.ClusterIndex {
-						g.Advance += spacing
-					}
-					pen += g.Advance
-					// The wrapper takes glyphs without a width for spaces.
-					g.Width = 1
-					if breaks(r) {
-						g.Width = 0
-					}
-				}
-				out.RecomputeAdvance()
-				fonts[in.RunStart] = e.sized(face, s.FontSize())
-				// A line may start within the run.
-				for j := in.RunStart + 1; j < in.RunEnd; j++ {
-					fonts[j] = fonts[in.RunStart]
-				}
-				outs = append(outs, out)
+				outs = append(outs, e.shapeInput(in, face, s, text, fonts, &pen))
 			}
+			e.res.last = nil
 		}
 	}
+	e.outs = outs
 	return outs, fonts
 }
 

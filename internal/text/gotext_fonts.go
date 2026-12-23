@@ -28,11 +28,13 @@ import (
 // fontSource is a font of a file, before a weight or a size.
 type fontSource struct {
 	font   *font.Font
-	data   []byte // the file of a font of the app's or the built-in one
+	app    bool // registered by the app or built in, rather than the system's
 	weight int
 	italic bool
 	// wght and ital report variation axes of weight and italics.
 	wght, ital bool
+	// hasColor and hasBitmaps avoid per-glyph table probes on plain outline fonts.
+	hasColor, hasBitmaps bool
 }
 
 // appFont is a font the app registered, under its families, normalized.
@@ -86,10 +88,17 @@ func parseFonts(data []byte) ([]*font.Face, error) {
 	return faces, nil
 }
 
-func newSource(f *font.Font, data []byte) *fontSource {
+func newSource(f *font.Font, app bool) *fontSource {
 	aspect := f.Describe().Aspect
-	src := &fontSource{font: f, data: data, weight: int(aspect.Weight), italic: aspect.Style == font.StyleItalic}
 	face := font.NewFace(f)
+	src := &fontSource{
+		font:       f,
+		app:        app,
+		weight:     int(aspect.Weight),
+		italic:     aspect.Style == font.StyleItalic,
+		hasColor:   len(face.CPAL) > 0,
+		hasBitmaps: len(face.BitmapSizes()) > 0,
+	}
 	// An axis the font has moves its coordinates off their defaults.
 	varies := func(tag string, value float32) bool {
 		face.SetVariations([]font.Variation{{Tag: ot.MustNewTag(tag), Value: value}})
@@ -118,7 +127,7 @@ func builtinFont() *fontSource {
 		if err != nil {
 			panic(err)
 		}
-		builtinSource = newSource(faces[0].Font, goregular.TTF)
+		builtinSource = newSource(faces[0].Font, true)
 	})
 	return builtinSource
 }
@@ -129,7 +138,7 @@ func (e *gotextEngine) register(data []byte, family string) error {
 		return err
 	}
 	for _, f := range faces {
-		a := appFont{src: newSource(f.Font, data)}
+		a := appFont{src: newSource(f.Font, true)}
 		for _, name := range []string{family, f.Describe().Family} {
 			if name != "" {
 				a.families = append(a.families, font.NormalizeFamily(name))
@@ -293,7 +302,7 @@ func (e *gotextEngine) systemFamily(family string, weight int, italic bool, scri
 func (e *gotextEngine) systemFace(f *font.Font, weight int, italic bool) *gtFace {
 	src, ok := e.sources[f]
 	if !ok {
-		src = newSource(f, nil)
+		src = newSource(f, false)
 		e.sources[f] = src
 	}
 	return e.faceOf(src, weight, italic)

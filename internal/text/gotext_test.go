@@ -208,7 +208,7 @@ func TestGoTextDeferredRegisterFont(t *testing.T) {
 	if len(e.registered) != 1 || s.pendingFonts != nil {
 		t.Fatalf("%d fonts registered, %d pending", len(e.registered), len(s.pendingFonts))
 	}
-	if f := l.Lines[0].Glyphs[0].Font; e.byID[f.native].src.data == nil {
+	if f := l.Lines[0].Glyphs[0].Font; !e.byID[f.native].src.app {
 		t.Error("text does not use the deferred font")
 	}
 }
