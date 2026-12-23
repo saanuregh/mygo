@@ -47,9 +47,9 @@ type cursorPlane struct {
 	buf  dumbBuffer
 	size int
 	// hot is the arrow's tip in the buffer, turned as the content is.
-	hot                 image.Point
-	at                  image.Point // in content pixels
-	wanted, shown, none bool
+	hot                         image.Point
+	at, pos                     image.Point // content pixels, and last panel pos sent
+	wanted, shown, placed, none bool
 }
 
 func (c *cursorPlane) close(card card) {
@@ -80,7 +80,7 @@ func (o *output) loadCursor() {
 			o.c.DestroyDumb(buf)
 			continue
 		}
-		c.buf, c.size, c.hot, c.shown = buf, size, g.point(0, 0), true
+		c.buf, c.size, c.hot, c.shown, c.placed = buf, size, g.point(0, 0), true, false
 		return
 	}
 	c.none = true
@@ -99,11 +99,16 @@ func (o *output) applyCursor() {
 		if o.c.SetCursor(o.sel.crtc, c.buf.handle, c.size, c.size) != nil {
 			return
 		}
-		c.shown = true
+		c.shown, c.placed = true, false
 	}
 	w, h := o.geom.content()
 	p := o.geom.point(min(max(c.at.X, 0), w-1), min(max(c.at.Y, 0), h-1)).Sub(c.hot)
-	_ = o.c.MoveCursor(o.sel.crtc, p.X, p.Y)
+	if c.placed && c.pos == p {
+		return
+	}
+	if o.c.MoveCursor(o.sel.crtc, p.X, p.Y) == nil {
+		c.pos, c.placed = p, true
+	}
 }
 
 // showCursor shows the pointer's tip at content pixel (x, y).
@@ -116,6 +121,6 @@ func (o *output) hideCursor() {
 	o.cursor.wanted = false
 	if o.active && o.cursor.shown {
 		_ = o.c.SetCursor(o.sel.crtc, 0, 0, 0)
-		o.cursor.shown = false
+		o.cursor.shown, o.cursor.placed = false, false
 	}
 }

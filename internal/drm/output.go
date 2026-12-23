@@ -101,7 +101,7 @@ func (o *output) suspend() {
 	}
 	if o.cursor.shown {
 		o.c.SetCursor(o.sel.crtc, 0, 0, 0)
-		o.cursor.shown = false
+		o.cursor.shown, o.cursor.placed = false, false
 	}
 	o.active, o.modeSet, o.flipPending = false, false, false
 	o.c.DropMaster()
@@ -277,6 +277,7 @@ func (o *output) show(fb uint32) bool {
 		}
 		o.modeSet = true
 		o.shown()
+		o.cursor.placed = false
 		o.applyCursor()
 		return true
 	}

@@ -174,6 +174,11 @@ func TestOutputCursor(t *testing.T) {
 	if c.count("SetCursor") != sets {
 		t.Error("moving sets the image again")
 	}
+	moves := c.count("MoveCursor")
+	o.showCursor(11, 21)
+	if c.count("MoveCursor") != moves {
+		t.Error("same position issued another MoveCursor ioctl")
+	}
 	o.hideCursor()
 	if c.cursorOn {
 		t.Error("cursor stays")
