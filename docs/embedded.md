@@ -133,7 +133,7 @@ WantedBy=multi-user.target
 
 ## Current v1 limits
 
-- **Native UI only:** `WindowOptions.URL` (web pages) is not supported on DRM and returns an error.
+- **Native UI only:** `WindowOptions.URL` (web pages) is not supported on DRM; `NewWindow` panics when called without `WindowOptions.Content` (as on any backend window-creation error, including if the display cannot be re-acquired after the last window closed).
 - **Window model:** Windows stack fullscreen; the top visible window renders and receives input while covered windows are occluded. Public `Menu.Popup` is unsupported on DRM (use `ui.MenuButton` / `ui` context menus).
 - **Single display, no hotplug:** The connector is selected during `App.Run`'s initialization; a display that is disconnected or powered off at startup causes `Init` to fail.
 - **Keyboard & input:** Built-in US QWERTY layout only (no `libxkbcommon` or on-screen keyboard yet), single-finger touch gestures (no multi-finger pinch). When running off a virtual terminal (e.g. over SSH), keyboards are grabbed with `EVIOCGRAB` so keystrokes do not reach the console behind the app, and `Ctrl+Alt+Fn` reaches the app instead of switching VTs.

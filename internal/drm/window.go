@@ -17,9 +17,9 @@ type window struct {
 	b *Backend
 	h platform.WindowHandler
 
-	title                               string
-	visible, minimized, closed          bool
-	closable, alwaysOnTop, ignoresMouse bool
+	title                      string
+	visible, minimized, closed bool
+	closable, alwaysOnTop      bool
 	// requested tells that the content asked for a frame, wasShown that it
 	// was on top before.
 	requested, wasShown bool
@@ -132,27 +132,33 @@ func (b *Backend) bounds() platform.Rect {
 	return platform.Rect{Width: int(math.Round(float64(cw) / b.scale)), Height: int(math.Round(float64(ch) / b.scale))}
 }
 
-func (w *window) Handle() uintptr                   { return 0 }
-func (w *window) WebViewHandle() uintptr            { return 0 }
-func (w *window) SetTitle(title string)             { w.title = title }
-func (w *window) Title() string                     { return w.title }
-func (w *window) SetBounds(platform.Rect)           {}
-func (w *window) Bounds() platform.Rect             { return w.b.bounds() }
-func (w *window) SetContentBounds(platform.Rect)    {}
-func (w *window) ContentBounds() platform.Rect      { return w.b.bounds() }
-func (w *window) SetMinimumSize(platform.Size)      {}
-func (w *window) SetMaximumSize(platform.Size)      {}
-func (w *window) SetResizable(bool)                 {}
-func (w *window) IsResizable() bool                 { return false }
-func (w *window) SetMovable(bool)                   {}
-func (w *window) IsMovable() bool                   { return false }
-func (w *window) SetMinimizable(bool)               {}
-func (w *window) IsMinimizable() bool               { return true }
-func (w *window) SetMaximizable(bool)               {}
-func (w *window) IsMaximizable() bool               { return false }
-func (w *window) SetClosable(v bool)                { w.closable = v }
-func (w *window) IsClosable() bool                  { return w.closable }
-func (w *window) SetAlwaysOnTop(v bool)             { w.alwaysOnTop = v }
+func (w *window) Handle() uintptr                { return 0 }
+func (w *window) WebViewHandle() uintptr         { return 0 }
+func (w *window) SetTitle(title string)          { w.title = title }
+func (w *window) Title() string                  { return w.title }
+func (w *window) SetBounds(platform.Rect)        {}
+func (w *window) Bounds() platform.Rect          { return w.b.bounds() }
+func (w *window) SetContentBounds(platform.Rect) {}
+func (w *window) ContentBounds() platform.Rect   { return w.b.bounds() }
+func (w *window) SetMinimumSize(platform.Size)   {}
+func (w *window) SetMaximumSize(platform.Size)   {}
+func (w *window) SetResizable(bool)              {}
+func (w *window) IsResizable() bool              { return false }
+func (w *window) SetMovable(bool)                {}
+func (w *window) IsMovable() bool                { return false }
+func (w *window) SetMinimizable(bool)            {}
+func (w *window) IsMinimizable() bool            { return true }
+func (w *window) SetMaximizable(bool)            {}
+func (w *window) IsMaximizable() bool            { return false }
+func (w *window) SetClosable(v bool)             { w.closable = v }
+func (w *window) IsClosable() bool               { return w.closable }
+func (w *window) SetAlwaysOnTop(v bool) {
+	if w.alwaysOnTop == v {
+		return
+	}
+	w.alwaysOnTop = v
+	w.b.restack()
+}
 func (w *window) IsAlwaysOnTop() bool               { return w.alwaysOnTop }
 func (w *window) IsVisible() bool                   { return w.visible }
 func (w *window) Blur()                             {}
@@ -169,7 +175,7 @@ func (w *window) SetOpacity(float64)                {}
 func (w *window) Opacity() float64                  { return 1 }
 func (w *window) SetHasShadow(bool)                 {}
 func (w *window) HasShadow() bool                   { return false }
-func (w *window) SetIgnoreMouseEvents(v bool)       { w.ignoresMouse = v }
+func (w *window) SetIgnoreMouseEvents(bool)         {}
 func (w *window) SetContentProtection(bool)         {}
 func (w *window) SetVibrancy(string)                {}
 func (w *window) SetProgressBar(string, float64)    {}

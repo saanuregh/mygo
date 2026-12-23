@@ -186,6 +186,10 @@ func (c *vtConsole) Restore() error {
 	}
 	signal.Stop(c.signals)
 	close(c.signals)
+	if c.close {
+		c.close = false
+		_ = syscall.Close(c.fd)
+	}
 	return first
 }
 

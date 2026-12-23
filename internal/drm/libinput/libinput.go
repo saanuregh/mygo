@@ -92,13 +92,13 @@ type source struct {
 
 // Open returns the machine's input devices read through libinput, mapping
 // touchscreens by cal, a libinput calibration matrix, zero for the device's
-// own. It fails without a running udev, without libinput, and where
-// libinput finds no device to use.
-func Open(cal [6]float64) (drm.InputSource, error) {
-	return open(paths{udevControl: "/run/udev/control", inputDir: "/dev/input"}, load, cal)
+// own. It fails without a running udev, without libinput, and when
+// allowEmpty is false and libinput finds no usable device at startup.
+func Open(cal [6]float64, allowEmpty bool) (drm.InputSource, error) {
+	return open(paths{udevControl: "/run/udev/control", inputDir: "/dev/input"}, load, cal, allowEmpty)
 }
 
-func open(p paths, load func() (*library, error), cal [6]float64) (drm.InputSource, error) {
+func open(p paths, load func() (*library, error), cal [6]float64, allowEmpty bool) (drm.InputSource, error) {
 	// Without udev, libinput waits seconds for each device's record.
 	if _, err := os.Stat(p.udevControl); err != nil {
 		return nil, fmt.Errorf("mygo: libinput needs udev: %w", err)
@@ -108,7 +108,7 @@ func open(p paths, load func() (*library, error), cal [6]float64) (drm.InputSour
 		return nil, err
 	}
 	s := newSource(p, lib, cal)
-	if err := s.start(); err != nil {
+	if err := s.start(allowEmpty); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -128,7 +128,7 @@ func newSource(p paths, lib *library, cal [6]float64) *source {
 
 // start makes the context and adds the devices there are. It closes the
 // source when it fails.
-func (s *source) start() (err error) {
+func (s *source) start(allowEmpty bool) (err error) {
 	defer func() {
 		if err != nil {
 			s.Close()
@@ -155,6 +155,9 @@ func (s *source) start() (err error) {
 	// The events of the devices added wait; there is nothing to tell yet.
 	if err := s.Dispatch(func(drm.RawEvent) {}); err != nil {
 		return err
+	}
+	if allowEmpty {
+		return nil
 	}
 	for _, d := range s.devices {
 		if d.usable {

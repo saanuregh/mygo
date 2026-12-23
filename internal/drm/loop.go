@@ -116,9 +116,12 @@ func (b *Backend) runNext() bool {
 	return true
 }
 
-// frameWanted reports whether a frame waits to be drawn, but for its time.
+// frameWanted reports whether a frame or blank waits to be drawn, but for its time.
 func (b *Backend) frameWanted() bool {
-	return !b.inFrame && !b.frameQueued && b.top != nil && b.top.requested && b.out != nil && b.out.active && !b.out.flipPending
+	if b.inFrame || b.frameQueued || b.out == nil || !b.out.active || b.out.flipPending {
+		return false
+	}
+	return b.top != nil && b.top.requested || b.top == nil && b.out.blankPending
 }
 
 // timeout is how long, in milliseconds, the loop may sleep: until a key
@@ -233,6 +236,9 @@ func (b *Backend) readInput() {
 	if err != nil {
 		log.Printf("mygo: input stopped: %v", err)
 		b.closeInput()
+		if b.seat != nil {
+			b.seat.reset()
+		}
 	}
 }
 
@@ -242,11 +248,22 @@ func (b *Backend) tick() {
 	}
 }
 
-// frame has the window on top draw a frame.
+// frame has the window on top draw a frame, or blanks the screen when no
+// window is visible.
 func (b *Backend) frame() {
 	b.frameQueued = false
 	w, o := b.top, b.out
-	if b.inFrame || w == nil || !w.requested || o == nil || !o.ready(b.now()) {
+	if b.inFrame || o == nil || !o.ready(b.now()) {
+		return
+	}
+	if w == nil {
+		if o.blankPending {
+			o.blank()
+		}
+		return
+	}
+	o.blankPending = false
+	if !w.requested {
 		return
 	}
 	w.requested = false

@@ -251,6 +251,9 @@ type menuState struct {
 	label                string
 	// drawn is the menu the window draws, where the system shows none.
 	drawn *drawnMenu
+	// eatKey is the key that closed a drawn menu, whose repeats are ignored
+	// until it is released.
+	eatKey Key
 }
 
 // shownMenu is a context menu built for the element id. commands are the

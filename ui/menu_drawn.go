@@ -156,11 +156,14 @@ func (rt *engine) chooseDrawn() {
 }
 
 // drawnMenuKey moves in the drawn menu and chooses from it, as in a menu of
-// the system's, and reports whether it took the key.
+// the system's, and reports whether the menu holds the keyboard.
 func (rt *engine) drawnMenuKey(mods Modifiers, key Key) bool {
 	d := rt.menu.drawn
-	if d == nil || mods != 0 {
+	if d == nil {
 		return false
+	}
+	if mods != 0 {
+		return true
 	}
 	menu, _ := d.level()
 	var it *platform.MenuItem
@@ -173,6 +176,7 @@ func (rt *engine) drawnMenuKey(mods Modifiers, key Key) bool {
 			d.back()
 		} else {
 			rt.menu.drawn = nil
+			rt.menu.eatKey = key
 		}
 	case KeyLeft:
 		if len(d.path) > 0 {
@@ -204,10 +208,13 @@ func (rt *engine) drawnMenuKey(mods Modifiers, key Key) bool {
 			d.open(d.highlight)
 		default:
 			rt.menu.drawn = nil
+			rt.menu.eatKey = key
 			rt.menuChosen(d.p, it.ID)
 		}
 	default:
-		return false
+		// While a menu is open, unhandled keys do not reach the editor or
+		// shortcuts behind it.
+		return true
 	}
 	rt.requestFrame()
 	return true

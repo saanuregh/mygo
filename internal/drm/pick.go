@@ -117,7 +117,6 @@ func selectOutput(c card, want string) (selection, []string, error) {
 		return selection{}, nil, errors.New("no display controller")
 	}
 	var names []string
-	var picked *selection
 	failure := errNoConnector
 	for _, id := range res.connectors {
 		conn, err := c.Connector(id)
@@ -127,7 +126,7 @@ func selectOutput(c card, want string) (selection, []string, error) {
 		}
 		name := connectorName(conn.typ, conn.typeID)
 		names = append(names, name)
-		if picked != nil || want != "" && !strings.EqualFold(want, name) {
+		if want != "" && !strings.EqualFold(want, name) {
 			continue
 		}
 		if conn.connection != connected || len(conn.modes) == 0 {
@@ -142,12 +141,9 @@ func selectOutput(c card, want string) (selection, []string, error) {
 			continue
 		}
 		mode, _ := pickMode(conn.modes, current)
-		picked = &selection{connector: conn, crtc: crtc, mode: mode, name: name}
+		return selection{connector: conn, crtc: crtc, mode: mode, name: name}, names, nil
 	}
-	if picked == nil {
-		return selection{}, names, failure
-	}
-	return *picked, names, nil
+	return selection{}, names, failure
 }
 
 // findCRTC returns the CRTC that drives conn, or one that can, and the mode

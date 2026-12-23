@@ -3,6 +3,8 @@ package ui
 import (
 	"slices"
 	"testing"
+
+	"github.com/egoist/mygo/internal/platform"
 )
 
 func TestDrawnFallbackMenu(t *testing.T) {
@@ -142,5 +144,35 @@ func TestDrawnFallbackMenu(t *testing.T) {
 	}
 	if !tt.Focused("input") {
 		t.Error("the input lost the focus to the menu")
+	}
+
+	// Unhandled keys (Delete, Backspace, Ctrl+V) must not leak into the
+	// focused editor while a drawn menu is open, and choosing an item with
+	// Space must return taken=true so no space is typed into the input.
+	tt.Key(Cmd, KeyA)
+	tt.Key(0, KeyContextMenu)
+	if !tt.rt.event(platform.SurfaceEvent{Kind: platform.KeyPressed, Key: platform.KeyDelete}) {
+		t.Error("Delete while drawn menu open was not taken")
+	}
+	if !tt.rt.event(platform.SurfaceEvent{Kind: platform.KeyPressed, Key: platform.KeyV, Mods: platform.ModCtrl}) {
+		t.Error("Ctrl+V while drawn menu open was not taken")
+	}
+	if name != "pasted" {
+		t.Errorf("keys leaked to input while drawn menu open: %q", name)
+	}
+	// Highlight "Copy" (second item after "Cut") and choose with Space.
+	tt.rt.event(platform.SurfaceEvent{Kind: platform.KeyPressed, Key: platform.KeyDown})
+	tt.rt.event(platform.SurfaceEvent{Kind: platform.KeyPressed, Key: platform.KeyDown})
+	if !tt.rt.event(platform.SurfaceEvent{Kind: platform.KeyPressed, Key: platform.KeySpace}) {
+		t.Error("Space choosing drawn menu item was not taken")
+	}
+	// Held repeat of Space after closing the menu is also eaten until release.
+	if !tt.rt.event(platform.SurfaceEvent{Kind: platform.KeyPressed, Key: platform.KeySpace, Repeat: true}) {
+		t.Error("Space repeat after closing drawn menu was not eaten")
+	}
+	tt.rt.event(platform.SurfaceEvent{Kind: platform.KeyReleased, Key: platform.KeySpace})
+	tt.Frame()
+	if name != "pasted" {
+		t.Errorf("Space on drawn menu altered input to %q", name)
 	}
 }

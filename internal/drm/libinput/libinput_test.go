@@ -17,10 +17,7 @@ import (
 	"github.com/egoist/mygo/internal/drm"
 )
 
-var (
-	_ drm.InputSource     = (*source)(nil)
-	_ drm.KeyboardGrabber = (*source)(nil)
-)
+var _ drm.InputSource = (*source)(nil)
 
 type fakeSpec struct {
 	caps      []int32
@@ -183,7 +180,7 @@ func touchFile(t *testing.T, path string) {
 
 func openFake(t *testing.T, p paths, f *fake, cal [6]float64) *source {
 	t.Helper()
-	in, err := open(p, func() (*library, error) { return f.library(), nil }, cal)
+	in, err := open(p, func() (*library, error) { return f.library(), nil }, cal, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +212,7 @@ func TestLibinputUdevGateAndPathTracking(t *testing.T) {
 	loaded := false
 	gated := p
 	gated.udevControl += ".missing"
-	if _, err := open(gated, func() (*library, error) { loaded = true; return f.library(), nil }, [6]float64{}); err == nil || loaded {
+	if _, err := open(gated, func() (*library, error) { loaded = true; return f.library(), nil }, [6]float64{}, false); err == nil || loaded {
 		t.Fatalf("open without udev: err %v, loaded %v", err, loaded)
 	}
 
@@ -277,7 +274,7 @@ func TestLibinputUdevGateAndPathTracking(t *testing.T) {
 
 func TestLibinputNoUsableDevices(t *testing.T) {
 	p, f := setup(t, map[string]fakeSpec{"event0": lid}, "event0", "event1")
-	_, err := open(p, func() (*library, error) { return f.library(), nil }, [6]float64{})
+	_, err := open(p, func() (*library, error) { return f.library(), nil }, [6]float64{}, false)
 	if !errors.Is(err, errNoDevices) {
 		t.Fatalf("err %v", err)
 	}
@@ -389,7 +386,7 @@ func TestLibinputOldScroll(t *testing.T) {
 	p, f := setup(t, map[string]fakeSpec{"event0": mouse}, "event0")
 	lib := f.library()
 	lib.scrollValue, lib.scrollValue120 = nil, nil
-	in, err := open(p, func() (*library, error) { return lib, nil }, [6]float64{})
+	in, err := open(p, func() (*library, error) { return lib, nil }, [6]float64{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,7 +415,7 @@ func TestLibinputGrabKeyboards(t *testing.T) {
 	var grabbed []int
 	s = newSource(p, lib, [6]float64{})
 	s.grabFD = func(fd int) error { grabbed = append(grabbed, fd); return nil }
-	if err := s.start(); err != nil {
+	if err := s.start(false); err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
@@ -471,7 +468,15 @@ func TestLibinputLibrary(t *testing.T) {
 		t.Skip(err)
 	}
 	p, _ := setup(t, nil)
-	_, err = open(p, func() (*library, error) { return lib, nil }, [6]float64{})
+	_, err = open(p, func() (*library, error) { return lib, nil }, [6]float64{}, false)
+	if err == nil {
+		t.Fatal("open with 0 devices and allowEmpty=false should fail")
+	}
+	inEmpty, err := open(p, func() (*library, error) { return lib, nil }, [6]float64{}, true)
+	if err != nil {
+		t.Fatalf("open with 0 devices and allowEmpty=true failed: %v", err)
+	}
+	inEmpty.Close()
 	if !errors.Is(err, errNoDevices) {
 		t.Fatalf("err %v", err)
 	}

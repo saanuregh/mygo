@@ -71,24 +71,15 @@ func (linuxSystem) getenv(name string) string  { return os.Getenv(name) }
 func (s linuxSystem) openInput(cfg platform.LinuxDisplay, grab bool) (InputSource, error) {
 	var src InputSource
 	if open := s.drivers.Libinput; open != nil && cfg.Input != platform.LinuxInputEvdev {
-		in, err := open(cfg.TouchCalibration)
+		forced := cfg.Input == platform.LinuxInputLibinput
+		in, err := open(cfg.TouchCalibration, forced)
 		switch {
 		case err == nil:
 			src = in
-		case cfg.Input == platform.LinuxInputLibinput:
+		case forced:
 			return nil, fmt.Errorf("mygo: libinput: %w", err)
 		default:
 			log.Printf("mygo: reading input without libinput: %v", err)
-		}
-	}
-	// Only a driver that can grab will do off a terminal, unless libinput
-	// was asked for.
-	if _, ok := src.(KeyboardGrabber); src != nil && grab && !ok {
-		if cfg.Input == platform.LinuxInputLibinput {
-			log.Print("mygo: libinput cannot keep the keyboard from the rest of the system")
-		} else {
-			src.Close()
-			src = nil
 		}
 	}
 	if src == nil {
@@ -98,8 +89,8 @@ func (s linuxSystem) openInput(cfg platform.LinuxDisplay, grab bool) (InputSourc
 		}
 		src = in
 	}
-	if g, ok := src.(KeyboardGrabber); ok && grab {
-		g.GrabKeyboards()
+	if grab {
+		src.GrabKeyboards()
 	}
 	return src, nil
 }
@@ -315,6 +306,10 @@ func (b *Backend) closeInput() {
 	}
 }
 
+// BeforeExit restores the display and virtual terminal before App.Exit calls
+// os.Exit, even when called from a handler inside a frame.
+func (b *Backend) BeforeExit() { b.releaseDisplay() }
+
 // releaseDisplay puts the display and the terminal back as they were.
 func (b *Backend) releaseDisplay() {
 	if b.out == nil {
@@ -334,10 +329,19 @@ func (b *Backend) releaseDisplay() {
 // vtRelease gives the display to the terminal the kernel switches to.
 func (b *Backend) vtRelease() {
 	if b.out != nil && !b.suspended {
-		b.seat.reset()
+		if b.seat != nil {
+			b.seat.reset()
+		}
+		if w := b.top; w != nil && !w.closed {
+			w.send(platform.SurfaceEvent{Kind: platform.SurfaceBlur})
+		}
 		b.closeInput()
-		b.out.suspend()
-		b.suspended = true
+		// A handler run during reset or blur may have closed the last window
+		// and released the display.
+		if b.out != nil {
+			b.out.suspend()
+			b.suspended = true
+		}
 	}
 	// The switch waits for this, whatever the app holds.
 	if err := b.term.AckRelease(); err != nil {
@@ -360,6 +364,7 @@ func (b *Backend) vtAcquire() {
 	b.openInput()
 	if w := b.top; w != nil {
 		w.requested = true
+		w.send(platform.SurfaceEvent{Kind: platform.SurfaceFocus})
 		w.send(platform.SurfaceEvent{Kind: platform.SurfaceShown})
 	}
 }
@@ -377,12 +382,18 @@ func (b *Backend) pointer(x, y float64, visible bool) {
 	b.out.showCursor(int(math.Floor(x*b.scale)), int(math.Floor(y*b.scale)))
 }
 
-// restack shows the topmost visible window and gives it the input.
+// restack shows the topmost visible window (preferring AlwaysOnTop windows)
+// and gives it the input. When no window is visible, the display is blanked.
 func (b *Backend) restack() {
 	var top *window
-	for _, w := range slices.Backward(b.windows) {
-		if w.visible && !w.minimized {
-			top = w
+	for _, wantTop := range []bool{true, false} {
+		for _, w := range slices.Backward(b.windows) {
+			if w.visible && !w.minimized && w.alwaysOnTop == wantTop {
+				top = w
+				break
+			}
+		}
+		if top != nil {
 			break
 		}
 	}
@@ -400,6 +411,9 @@ func (b *Backend) restack() {
 	}
 	if top != nil {
 		top.requested = true
+	} else if b.out != nil {
+		b.out.blankPending = true
+		b.out.hideCursor()
 	}
 	// The windows are told from the loop, not from within the call that
 	// changed the stack, which may come from their own handlers.

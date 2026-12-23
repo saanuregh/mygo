@@ -31,6 +31,7 @@ type output struct {
 	active, master, modeSet bool
 	noFlip, failing         bool
 	flipPending             bool
+	blankPending            bool
 	flip                    uint64 // the userData of the flip pending
 	flipStart, notBefore    time.Time
 	cursor                  cursorPlane
@@ -146,7 +147,36 @@ func (o *output) checkWatchdog() bool {
 	}
 	log.Print("mygo: the display did not report a page flip; setting the mode again")
 	o.flipPending, o.modeSet = false, false
+	if o.p != nil {
+		o.p.MarkAllStale()
+	}
 	return true
+}
+
+// blank shows a solid black frame when no window is visible.
+func (o *output) blank() {
+	if !o.active || !o.blankPending {
+		return
+	}
+	if o.onGPU {
+		o.useCPU()
+		if o.onGPU {
+			o.blankPending = false
+			return
+		}
+	}
+	dp, ok := o.p.(*dumbPresenter)
+	if !ok {
+		o.blankPending = false
+		return
+	}
+	if fb, ok := dp.blank(); ok {
+		if o.show(fb) {
+			o.blankPending = false
+		}
+	} else {
+		o.blankPending = false
+	}
 }
 
 // throttle paces the next frame where no flip event will.

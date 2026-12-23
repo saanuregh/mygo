@@ -180,7 +180,13 @@ type decoder struct {
 }
 
 func newDecoder(cfg decoderConfig, q evQuery, ids *int) *decoder {
-	d := &decoder{decoderConfig: cfg, q: q, ids: ids, single: cfg.slots == 0}
+	d := &decoder{
+		decoderConfig: cfg,
+		q:             q,
+		ids:           ids,
+		single:        cfg.slots == 0,
+		absolute:      [2]int32{cfg.x.Value, cfg.y.Value},
+	}
 	if cfg.class&classTouch != 0 {
 		d.slots = make([]slot, min(max(cfg.slots, 1), maxSlots))
 		for i := range d.slots {
@@ -192,9 +198,17 @@ func newDecoder(cfg decoderConfig, q evQuery, ids *int) *decoder {
 
 func (d *decoder) touchscreen() bool { return d.class&classTouch != 0 }
 
-// prime reads where the contacts of a screen are: the kernel sends only
-// positions that change.
+// prime reads where the contacts of a screen or an absolute pointer are: the
+// kernel sends only positions that change.
 func (d *decoder) prime() {
+	if d.class&classPointerAbs != 0 {
+		if x, err := d.q.absState(absX); err == nil {
+			d.absolute[0] = x.Value
+		}
+		if y, err := d.q.absState(absY); err == nil {
+			d.absolute[1] = y.Value
+		}
+	}
 	if !d.touchscreen() {
 		return
 	}
@@ -414,6 +428,9 @@ func (d *decoder) resync(at time.Duration, emit func(RawEvent)) {
 	}
 	switch {
 	case !d.touchscreen():
+		if d.class&classPointerAbs != 0 {
+			d.prime()
+		}
 		return
 	case d.single:
 		d.prime()

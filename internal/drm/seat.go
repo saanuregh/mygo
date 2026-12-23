@@ -299,9 +299,8 @@ func (s *seat) releaseAll() []platform.SurfaceEvent {
 	for _, code := range s.keys {
 		s.releaseKey(code)
 	}
-	for _, b := range s.buttons {
-		s.emit(platform.SurfaceEvent{Kind: platform.PointerUp, X: s.x, Y: s.y, Button: b, Clicks: s.clicks, Mods: mods})
-	}
+	// Do not emit PointerUp on a reset: SurfaceBlur cancels held pointer
+	// presses without triggering a click.
 	if mods != 0 {
 		s.emit(platform.SurfaceEvent{Kind: platform.ModifiersChanged})
 	}

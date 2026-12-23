@@ -185,7 +185,7 @@ func TestSeatKeymapAndReset(t *testing.T) {
 	s.handle(RawEvent{Kind: RawPointerButton, Code: btnLeft, Pressed: true})
 	r.take()
 	s.reset()
-	check("tcancel 4", rel(platform.KeyA, platform.ModShift), "up 0 x1", "mods 0")
+	check("tcancel 4", rel(platform.KeyA, platform.ModShift), "mods 0")
 	if _, ok := s.deadline(); ok {
 		t.Error("repeat goes on after Reset")
 	}

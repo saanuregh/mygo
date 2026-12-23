@@ -72,6 +72,9 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 		rt.modsChanged(Modifiers(ev.Mods))
 	case platform.KeyReleased:
 		rt.modsChanged(Modifiers(ev.Mods))
+		if Key(ev.Key) == rt.menu.eatKey {
+			rt.menu.eatKey = 0
+		}
 		if h := rt.focusHandler(); h != nil {
 			rt.deliver(h, InputEvent{Kind: InputKeyUp, Key: Key(ev.Key), Mods: Modifiers(ev.Mods)})
 		}
@@ -565,8 +568,12 @@ func (rt *engine) keyDown(mods Modifiers, key Key, repeat bool) bool {
 		return true
 	}
 	if rt.drawnMenuKey(mods, key) {
-		return false
+		return true
 	}
+	if repeat && rt.menu.eatKey != 0 && key == rt.menu.eatKey {
+		return true
+	}
+	rt.menu.eatKey = 0
 	k := keyEvent{mods, key}
 	if key == KeyEscape && mods == 0 && rt.dragCancel() {
 		return true

@@ -21,9 +21,11 @@ wire protocol, TypeScript generation, and the checklist for adding features.
   (Vite, the mygo-cli package). Nothing in an app may need Bun at run time.
 - **Scope:** system webview on macOS, Linux and Windows (WebView2), and
   native UI that MyGo draws itself (`WindowOptions.Content`, package `ui`;
-  see "Native UI" in the architecture guide). The bundled CEF option is out
-  of scope until asked. Other platforms must keep compiling through
-  `internal/unsupported`.
+  see "Native UI" in the architecture guide), including direct Linux
+  DRM/KMS + `libinput`/`evdev` output (`internal/drm`, `-tags mygo_drm`
+  for static builds; see [docs/embedded.md](docs/embedded.md)). The bundled
+  CEF option is out of scope until asked. Other platforms must keep
+  compiling through `internal/unsupported`.
 - **Great DX over Electron parity.** Keep the familiar feel (app lifecycle,
   windows, menus) but design Go-first APIs: typed IPC via `mygo.Bind` and
   `mygo.NewEvent[T]` with the generated client, not string channels.
@@ -39,6 +41,7 @@ wire protocol, TypeScript generation, and the checklist for adding features.
 go build ./... && GOOS=linux go build ./... && GOOS=windows go build ./...  # all must pass
 go vet ./... && GOOS=linux go vet ./... && GOOS=windows go vet ./...
 go vet -tags mygo_noinspector ./...        # production builds, without the inspector of native UI
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags mygo_drm ./...  # static Linux DRM/KMS build (no GTK/purego)
 go test ./...                              # core (fake backend), tsgen, CLI, accelerator
 MYGO_E2E=1 go test ./internal/e2e          # real GUI tests (macOS desktop session)
 bun install && bun run test && bun run typecheck   # the workspace, from the root

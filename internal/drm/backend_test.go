@@ -81,7 +81,8 @@ func (i *fakeInput) Dispatch(emit func(RawEvent)) error {
 	}
 	return nil
 }
-func (i *fakeInput) Close() { i.closed = true; syscall.Close(i.efd) }
+func (i *fakeInput) GrabKeyboards() {}
+func (i *fakeInput) Close()         { i.closed = true; syscall.Close(i.efd) }
 
 type fakeTerminal struct {
 	active   bool
@@ -420,7 +421,7 @@ func TestBackendVTSwitch(t *testing.T) {
 
 	go h.sys.term.notify(false)
 	h.until("a frame after the switch", func() bool { return h.card.count("SetCRTC") == 2 })
-	if got := h.take(); !slices.Equal(got, []string{"a tdown 1 32,24", "a tcancel 1", "a shown", "a frame"}) {
+	if got := h.take(); !slices.Equal(got, []string{"a tdown 1 32,24", "a tcancel 1", "a blur", "a focus", "a shown", "a frame"}) {
 		t.Errorf("events = %q", got)
 	}
 	if !h.card.master || len(h.sys.inputs) != 2 || !slices.Contains(h.sys.term.log, "ack acquire") {

@@ -167,6 +167,9 @@ func (a *Application) Exit(code int) {
 			w.destroy()
 		}
 		saveWindowStates()
+		if e, ok := backend().(platform.Exiter); ok {
+			e.BeforeExit()
+		}
 	})
 	os.Exit(code)
 }

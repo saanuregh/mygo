@@ -13,8 +13,10 @@ import (
 // not in the build: input then comes from evdev and frames from the CPU.
 type Drivers struct {
 	// Libinput opens input through libinput, mapping touchscreens by cal,
-	// a libinput calibration matrix, zero for the device's own.
-	Libinput func(cal [6]float64) (InputSource, error)
+	// a libinput calibration matrix, zero for the device's own. When
+	// allowEmpty is true (explicit libinput selection), the source stays
+	// open watching for hotplugged devices even when none exist at startup.
+	Libinput func(cal [6]float64, allowEmpty bool) (InputSource, error)
 	// GPU makes a Presenter drawing on the GPU of the card drmFD onto a
 	// panel of physW×physH pixels, the content turned rot degrees clockwise.
 	GPU func(drmFD int, physW, physH, rot int) (Presenter, error)
@@ -27,14 +29,10 @@ type InputSource interface {
 	// Dispatch emits the events that arrived, without blocking. A source
 	// releases what a device that goes away held.
 	Dispatch(emit func(RawEvent)) error
-	Close()
-}
-
-// KeyboardGrabber is an InputSource that can keep the keyboards to itself,
-// which the backend asks of it when it runs on no virtual terminal, whose
-// shell would read the keys too.
-type KeyboardGrabber interface {
+	// GrabKeyboards keeps keyboard events from reaching the underlying
+	// console when running off a virtual terminal.
 	GrabKeyboards()
+	Close()
 }
 
 // RawEventKind is the kind of a RawEvent.

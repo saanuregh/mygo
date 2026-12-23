@@ -92,7 +92,7 @@ func TestOutputPacingAndWatchdog(t *testing.T) {
 	}
 	c.pending = nil
 	sets := c.count("SetCRTC")
-	draw(o, all)
+	draw(o) // even with zero new damage, watchdog marked buffers stale
 	if c.count("SetCRTC") != sets+1 {
 		t.Fatalf("no modeset after the watchdog: %v", c.log)
 	}

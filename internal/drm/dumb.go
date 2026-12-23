@@ -136,6 +136,23 @@ func (p *dumbPresenter) MarkAllStale() {
 	p.whole = true
 }
 
+// blank clears the back buffer to black and returns its framebuffer ID.
+func (p *dumbPresenter) blank() (uint32, bool) {
+	if len(p.bufs) == 0 {
+		return 0, false
+	}
+	b := &p.bufs[p.back]
+	clear(b.buf.mem)
+	b.stale = b.stale[:0]
+	if !p.single {
+		cw, ch := p.g.content()
+		p.bufs[1-p.back].stale = append(p.bufs[1-p.back].stale[:0], image.Rect(0, 0, cw, ch))
+	}
+	p.changed = append(p.changed[:0], image.Rect(0, 0, p.g.panelW, p.g.panelH))
+	p.whole = true
+	return b.fb, true
+}
+
 func (p *dumbPresenter) Close() {
 	for i := range p.bufs {
 		b := &p.bufs[i]

@@ -2013,26 +2013,6 @@ either.
     `eglGetCurrentContext`), parsing `GL_VERSION` and `glGetStringi`
     directly.
 
-- **Embedded Linux (DRM/KMS, `internal/drm`).** On Linux without a display
-  server (`DISPLAY`, `WAYLAND_DISPLAY`, `WAYLAND_SOCKET`, `GDK_BACKEND`,
-  and `$XDG_RUNTIME_DIR/wayland-0` all absent), or when requested via
-  `App.SetLinuxDisplay` / `MYGO_BACKEND=drm`, `backend_linux.go` switches
-  during `Init` to `internal/drm`, which renders native UI windows
-  (`WindowOptions.Content`) directly to `/dev/dri/card*` with an `epoll`
-  loop (`eventfd`, DRM flip events, input, inotify). `internal/drm` is
-  pure Go and never imports `purego`; optional `internal/drm/libinput`
-  (`libinput.so.10`, 2 static callbacks) and `internal/drm/gbm` (`libgbm`
-  + `libEGL` + GLES 3.0, offscreen FBO rotated quad at 90°/180°/270°) are
-  injected only by `backend_linux.go`. Building with `-tags mygo_drm` (or
-  for `linux/arm`, `386`, `riscv64`, `loong64`) omits GTK, Pango, and
-  `purego` entirely for 100% static `CGO_ENABLED=0` binaries. DRM windows
-  always use the pure-Go text engine (`internal/text/gotext*.go`, built on
-  `go-text/typesetting` + `internal/vec`, which also serves as the Linux
-  fallback when Pango/Cairo are unavailable), touch gestures and inertial
-  fling (`ui/touch.go`), and in-window drawn fallback overlay menus when
-  native popups are unavailable (`platform.NoNativeMenusSurface`). See
-  [Embedded Linux](embedded.md).
-
   Linux draws with OpenGL only where it runs on a GPU. A GL context loads
   Mesa for good: some 50 MB of libraries (LLVM, which distributions' Mesa
   links, takes 19 MB as it loads), its threads and heap, as much as the
@@ -2117,6 +2097,25 @@ either.
   minute; a renderer drawing in software in place of a GPU the window had
   tries for it the same way. A window without a GPU at its first frame
   draws in memory for good.
+- **Embedded Linux (DRM/KMS, `internal/drm`).** On Linux without a display
+  server (`DISPLAY`, `WAYLAND_DISPLAY`, `WAYLAND_SOCKET`, `GDK_BACKEND`,
+  and `$XDG_RUNTIME_DIR/wayland-0` all absent), or when requested via
+  `App.SetLinuxDisplay` / `MYGO_BACKEND=drm`, `backend_linux.go` switches
+  during `Init` to `internal/drm`, which renders native UI windows
+  (`WindowOptions.Content`) directly to `/dev/dri/card*` with an `epoll`
+  loop (`eventfd`, DRM flip events, input, inotify). `internal/drm` is
+  pure Go and never imports `purego`; optional `internal/drm/libinput`
+  (`libinput.so.10`, 2 static callbacks) and `internal/drm/gbm` (`libgbm`
+  + `libEGL` + GLES 3.0, offscreen FBO rotated quad at 90°/180°/270°) are
+  injected only by `backend_linux.go`. Building with `-tags mygo_drm` (or
+  for `linux/arm`, `386`, `riscv64`, `loong64`) omits GTK, Pango, and
+  `purego` entirely for 100% static `CGO_ENABLED=0` binaries. DRM windows
+  always use the pure-Go text engine (`internal/text/gotext*.go`, built on
+  `go-text/typesetting` + `internal/vec`, which also serves as the Linux
+  fallback when Pango/Cairo are unavailable), touch gestures and inertial
+  fling (`ui/touch.go`), and in-window drawn fallback overlay menus when
+  native popups are unavailable (`platform.NoNativeMenusSurface`). See
+  [Embedded Linux](embedded.md).
 - **Tests.** `ui.Tester` runs views against a host in memory
   (`ui/headless.go`) with the CPU renderer; the fake backend's surface lets
   the core's tests drive content windows through `package mygo`.

@@ -54,6 +54,13 @@ jobs:
             GOOS=$os go vet -tags mygo_noinspector ./...
           done
           GOOS=freebsd go build ./...
+          # Embedded Linux DRM/KMS static and 32-bit/RISC-V builds.
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags mygo_drm ./...
+          CGO_ENABLED=0 GOOS=linux go vet -tags mygo_drm ./...
+          for arch in arm 386 riscv64 loong64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build ./...
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go vet ./...
+          done
       # The installer tests download NSIS on Windows; keeping it in the cache
       # spares them the download, and the hosts it comes from.
       - name: Restore NSIS
@@ -66,7 +73,9 @@ jobs:
       - run: go test ./...
       - name: Test without the inspector, as production builds
         if: runner.os == 'Linux'
-        run: go test -tags mygo_noinspector ./ui .
+        run: |
+          go test -tags mygo_noinspector ./ui .
+          CGO_ENABLED=0 go test -tags mygo_drm . ./ui ./internal/text ./internal/drm
       - name: Save NSIS
         if: always() && runner.os == 'Windows' && steps.nsis.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
@@ -118,7 +127,9 @@ jobs:
       - run: go test ./...
       - name: Test without the inspector, as production builds
         if: runner.os == 'Linux'
-        run: go test -tags mygo_noinspector ./ui .
+        run: |
+          go test -tags mygo_noinspector ./ui .
+          CGO_ENABLED=0 go test -tags mygo_drm . ./ui ./internal/text ./internal/drm
       - name: Save NSIS
         if: always() && steps.nsis.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6

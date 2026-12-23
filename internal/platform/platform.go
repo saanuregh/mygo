@@ -106,6 +106,13 @@ type Backend interface {
 	RemoveAllNotifications()
 }
 
+// Exiter is an optional interface implemented by backends that must release
+// hardware state (such as Linux DRM/KMS CRTC and VT mode) before App.Exit
+// terminates the process via os.Exit, even while a frame is in progress.
+type Exiter interface {
+	BeforeExit()
+}
+
 // LinuxBackend selects which Linux backend Init uses.
 type LinuxBackend string
 

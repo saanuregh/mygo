@@ -75,3 +75,9 @@ func (b *linuxBackend) App() platform.AppController {
 	}
 	return b.initial.App()
 }
+
+func (b *linuxBackend) BeforeExit() {
+	if e, ok := b.Backend.(platform.Exiter); ok {
+		e.BeforeExit()
+	}
+}
