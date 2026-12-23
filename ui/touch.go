@@ -266,7 +266,9 @@ func (rt *engine) touchPress() {
 	}
 	rt.pointerX, rt.pointerY, rt.pointerIn = t.startX, t.startY, true
 	rt.pointerDown(t.startX, t.startY, 0, rt.mods, 1, opts)
-	rt.pointerMove(t.x, t.y)
+	if t.x != t.startX || t.y != t.startY {
+		rt.pointerMove(t.x, t.y)
+	}
 }
 
 func (rt *engine) touchMove(ev platform.SurfaceEvent) {

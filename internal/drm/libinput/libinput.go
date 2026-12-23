@@ -56,6 +56,7 @@ type paths struct {
 }
 
 type contact struct {
+	slot int32
 	id   int
 	x, y float64
 }
@@ -69,7 +70,7 @@ type device struct {
 	// offset tells the contacts of this device from those of others.
 	offset  int
 	held    []uint32 // keys and buttons down
-	touches map[int32]contact
+	touches []contact
 }
 
 type source struct {
@@ -180,7 +181,7 @@ func (s *source) add(path string) {
 	}
 	s.lib.deviceRef(dev)
 	has := func(c int32) bool { return s.lib.hasCapability(dev, c) != 0 }
-	d := &device{path: path, fd: s.opening, keyboard: has(capKeyboard), offset: s.added << 16, touches: map[int32]contact{}}
+	d := &device{path: path, fd: s.opening, keyboard: has(capKeyboard), offset: s.added << 16}
 	d.usable = d.keyboard || has(capPointer) || has(capTouch)
 	s.added++
 	s.paths[path], s.devices[dev] = dev, d
@@ -285,28 +286,46 @@ func (s *source) touch(typ int32, ev uintptr, d *device, emit func(drm.RawEvent)
 	t := s.lib.touchEvent(ev)
 	// A single-touch device has no slot: -1.
 	slot := s.lib.touchSlot(t)
-	c, down := d.touches[slot]
+	idx := -1
+	for i := range d.touches {
+		if d.touches[i].slot == slot {
+			idx = i
+			break
+		}
+	}
 	e := drm.RawEvent{Time: usec(s.lib.touchTime(t))}
+	var c contact
 	switch typ {
 	case eventTouchDown, eventTouchMotion:
 		// A width of 1 transforms to the panel's 0 to 1.
-		c.x, c.y = unit(s.lib.touchX(t, 1)), unit(s.lib.touchY(t, 1))
-		e.Kind = drm.RawTouchMove
+		x, y := unit(s.lib.touchX(t, 1)), unit(s.lib.touchY(t, 1))
 		if typ == eventTouchDown {
-			e.Kind, c.id = drm.RawTouchDown, d.offset+int(slot)+1
-		} else if !down {
-			return
+			c = contact{slot: slot, id: d.offset + int(slot) + 1, x: x, y: y}
+			if idx >= 0 {
+				d.touches[idx] = c
+			} else {
+				d.touches = append(d.touches, c)
+			}
+			e.Kind = drm.RawTouchDown
+		} else {
+			if idx < 0 {
+				return
+			}
+			d.touches[idx].x, d.touches[idx].y = x, y
+			c = d.touches[idx]
+			e.Kind = drm.RawTouchMove
 		}
-		d.touches[slot] = c
 	default:
-		if !down {
+		if idx < 0 {
 			return
 		}
+		c = d.touches[idx]
 		e.Kind = drm.RawTouchUp
 		if typ == eventTouchCancel {
 			e.Kind = drm.RawTouchCancel
 		}
-		delete(d.touches, slot)
+		d.touches[idx] = d.touches[len(d.touches)-1]
+		d.touches = d.touches[:len(d.touches)-1]
 	}
 	e.TouchID, e.X, e.Y = c.id, c.x, c.y
 	emit(e)
