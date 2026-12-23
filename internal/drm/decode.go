@@ -377,23 +377,26 @@ func (d *decoder) absEvent(code uint16, v int32) {
 func (d *decoder) report(at time.Duration, emit func(RawEvent)) {
 	for i := range d.slots {
 		s := &d.slots[i]
-		x, y := d.touchAt(s)
-		touch := func(kind RawEventKind) {
-			emit(RawEvent{Kind: kind, Time: at, TouchID: s.id, X: s.atX, Y: s.atY})
+		if s.reported < 0 && s.tracking < 0 {
+			continue
 		}
-		switch {
-		case s.reported != s.tracking:
+		if s.reported != s.tracking {
 			if s.reported >= 0 {
-				touch(RawTouchUp)
+				emit(RawEvent{Kind: RawTouchUp, Time: at, TouchID: s.id, X: s.atX, Y: s.atY})
 			}
-			if s.reported, s.atX, s.atY = s.tracking, x, y; s.tracking >= 0 {
+			s.reported = s.tracking
+			if s.tracking >= 0 {
+				s.atX, s.atY = d.touchAt(s)
 				*d.ids++
 				s.id = *d.ids
-				touch(RawTouchDown)
+				emit(RawEvent{Kind: RawTouchDown, Time: at, TouchID: s.id, X: s.atX, Y: s.atY})
 			}
-		case s.reported >= 0 && (x != s.atX || y != s.atY):
+			continue
+		}
+		x, y := d.touchAt(s)
+		if x != s.atX || y != s.atY {
 			s.atX, s.atY = x, y
-			touch(RawTouchMove)
+			emit(RawEvent{Kind: RawTouchMove, Time: at, TouchID: s.id, X: s.atX, Y: s.atY})
 		}
 	}
 	if d.absMoved {
