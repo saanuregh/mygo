@@ -876,16 +876,29 @@ func line(p Params, text []rune, sl shapedLine, offset int, rtl bool, m lineMetr
 				runSize = f.Size // a span of another size
 			}
 		}
-		// A cluster holds the runes up to the next one of its run.
-		starts = starts[:0]
+		// A cluster holds the runes up to the next one of its run. When the
+		// run's clusters strictly ascend (the common LTR case), each glyph's
+		// next cluster is simply the following glyph's.
+		ascending := true
+		prev := -1
 		for _, g := range run.glyphs {
-			if g.Cluster >= 0 {
-				starts = append(starts, g.Cluster)
+			if g.Cluster <= prev {
+				ascending = false
+				break
 			}
+			prev = g.Cluster
 		}
-		slices.Sort(starts)
-		starts = slices.Compact(starts)
-		for _, g := range run.glyphs {
+		if !ascending {
+			starts = starts[:0]
+			for _, g := range run.glyphs {
+				if g.Cluster >= 0 {
+					starts = append(starts, g.Cluster)
+				}
+			}
+			slices.Sort(starts)
+			starts = slices.Compact(starts)
+		}
+		for idx, g := range run.glyphs {
 			if g.Cluster < 0 { // the ellipsis
 				g.Cluster = line.End
 			} else {
@@ -893,7 +906,11 @@ func line(p Params, text []rune, sl shapedLine, offset int, rtl bool, m lineMetr
 					continue
 				}
 				next := run.end
-				if i, _ := slices.BinarySearch(starts, g.Cluster); i+1 < len(starts) {
+				if ascending {
+					if idx+1 < len(run.glyphs) {
+						next = run.glyphs[idx+1].Cluster
+					}
+				} else if i, _ := slices.BinarySearch(starts, g.Cluster); i+1 < len(starts) {
 					next = starts[i+1]
 				}
 				g.Runes = max(next-g.Cluster, 1)

@@ -55,6 +55,9 @@ type gtFace struct {
 	// go-text caches a shaper's fonts by *font.Font, not by face: every
 	// weight of a variable font needs its own shaper.
 	shaper shaping.HarfbuzzShaper
+	// outlines caches parsed glyph outlines and raw unscaled bounds across
+	// font sizes and subpixel offsets for this variation instance.
+	outlines map[font.GID]cachedOutline
 	// embolden and oblique make up a weight or italics the font lacks.
 	embolden, oblique bool
 }
