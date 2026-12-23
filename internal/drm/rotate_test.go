@@ -183,3 +183,112 @@ func TestDumbSmallerFrame(t *testing.T) {
 		p.Shown()
 	}
 }
+
+func TestRotateMultiTile(t *testing.T) {
+	// Non-multiple of blitTile (32) exercises full tiles and partial edge tiles.
+	const pw, ph = 73, 51
+	for _, rot := range []int{0, 90, 180, 270} {
+		g := geometry{panelW: pw, panelH: ph, rot: rot}
+		cw, ch := g.content()
+		src := testFrame(cw, ch, 0)
+		dst := make([]byte, 4*pw*ph)
+		// Full frame and a sub-rect crossing tile boundaries.
+		for _, r := range []image.Rectangle{
+			image.Rect(0, 0, cw, ch),
+			image.Rect(17, 13, cw-11, ch-9),
+		} {
+			clear(dst)
+			blit(dst, 4*pw, src, 4*cw, g, r)
+			for y := range ch {
+				for x := range cw {
+					p := g.point(x, y)
+					want := uint32(0)
+					if image.Pt(x, y).In(r) {
+						want = uint32(1 + y*cw + x)
+					}
+					if got := pixelAt(dst, 4*pw, p.X, p.Y); got != want {
+						t.Fatalf("%d° rect %v: content (%d,%d) at panel %v = %d, want %d", rot, r, x, y, p, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestAddRectsCoalescing(t *testing.T) {
+	r := image.Rect(10, 10, 50, 50)
+	if got := addRects(nil, r, r); len(got) != 1 || got[0] != r {
+		t.Fatalf("duplicate rects = %v, want [%v]", got, r)
+	}
+	inner := image.Rect(20, 20, 30, 30)
+	if got := addRects(nil, r, inner); len(got) != 1 || got[0] != r {
+		t.Fatalf("contained rect = %v, want [%v]", got, r)
+	}
+	if got := addRects(nil, inner, r); len(got) != 1 || got[0] != r {
+		t.Fatalf("absorbing rect = %v, want [%v]", got, r)
+	}
+	// Adjacent strips with matching width merge without inflating area.
+	a, b := image.Rect(0, 0, 100, 10), image.Rect(0, 10, 100, 20)
+	if got := addRects(nil, a, b); len(got) != 1 || got[0] != image.Rect(0, 0, 100, 20) {
+		t.Fatalf("adjacent strips = %v", got)
+	}
+	// Crossing thin bars must not merge into a huge bounding box.
+	hBar, vBar := image.Rect(0, 50, 100, 52), image.Rect(50, 0, 52, 100)
+	if got := addRects(nil, hBar, vBar); len(got) != 2 {
+		t.Fatalf("crossing bars merged to %v, want 2 rects", got)
+	}
+}
+
+func BenchmarkBlit(b *testing.B) {
+	for _, tc := range []struct {
+		name      string
+		w, h, rot int
+	}{
+		{"1080p_0", 1920, 1080, 0},
+		{"1080p_90", 1080, 1920, 90},
+		{"1080p_180", 1920, 1080, 180},
+		{"1080p_270", 1080, 1920, 270},
+		{"hapanel_90", 2246, 1080, 90},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			g := geometry{panelW: tc.w, panelH: tc.h, rot: tc.rot}
+			cw, ch := g.content()
+			src := make([]byte, cw*ch*4)
+			dst := make([]byte, tc.w*tc.h*4)
+			r := image.Rect(0, 0, cw, ch)
+			b.ResetTimer()
+			b.SetBytes(int64(cw * ch * 4))
+			for range b.N {
+				blit(dst, tc.w*4, src, cw*4, g, r)
+			}
+		})
+	}
+}
+
+func BenchmarkDumbDamageRepeat(b *testing.B) {
+	c := newFakeCard(&testing.T{})
+	g := geometry{panelW: 2246, panelH: 1080, rot: 90}
+	cw, ch := g.content()
+	p, err := newDumbPresenter(c, g)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer p.Close()
+	src := make([]byte, cw*ch*4)
+	rects := []image.Rectangle{image.Rect(0, 0, cw, ch)}
+	// Warm both buffers.
+	for range 2 {
+		_ = p.Begin()
+		p.Damage(src, cw*4, cw, ch, rects)
+		_, _, _ = p.Finish()
+		p.Shown()
+	}
+	b.ResetTimer()
+	b.ReportAllocs()
+	for range b.N {
+		_ = p.Begin()
+		p.Damage(src, cw*4, cw, ch, rects)
+		_, _, _ = p.Finish()
+		p.Shown()
+	}
+}

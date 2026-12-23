@@ -12,8 +12,40 @@ import (
 // maxRects bounds the rectangles kept apart; more become their union.
 const maxRects = 16
 
+// addRects merges rectangles into list without duplicating pixels: two
+// rectangles become their union whenever the union covers no more pixels
+// than their sum, and more than maxRects become one union.
 func addRects(list []image.Rectangle, more ...image.Rectangle) []image.Rectangle {
-	list = append(list, more...)
+	for _, r := range more {
+		if r.Empty() {
+			continue
+		}
+		for {
+			merged := false
+			rArea := int64(r.Dx()) * int64(r.Dy())
+			for i := 0; i < len(list); i++ {
+				e := list[i]
+				if r.In(e) {
+					r = image.Rectangle{}
+					break
+				}
+				u := r.Union(e)
+				if int64(u.Dx())*int64(u.Dy()) <= rArea+int64(e.Dx())*int64(e.Dy()) {
+					r = u
+					list[i] = list[len(list)-1]
+					list = list[:len(list)-1]
+					merged = true
+					break
+				}
+			}
+			if !merged {
+				break
+			}
+		}
+		if !r.Empty() {
+			list = append(list, r)
+		}
+	}
 	if len(list) > maxRects {
 		u := list[0]
 		for _, r := range list[1:] {
@@ -46,6 +78,8 @@ type dumbPresenter struct {
 	whole, dirty bool
 	// changed is what the frame changed, in panel pixels, for DIRTYFB.
 	changed []image.Rectangle
+	// scratch and blitBuf hold per-frame clipped and coalesced damage rects.
+	scratch, blitBuf []image.Rectangle
 }
 
 func newDumbPresenter(c card, g geometry) (*dumbPresenter, error) {
@@ -86,21 +120,23 @@ func (p *dumbPresenter) Damage(pix []byte, stride, w, h int, rects []image.Recta
 	cw, ch := p.g.content()
 	full := image.Rect(0, 0, cw, ch)
 	bounds := full.Intersect(image.Rect(0, 0, w, h))
-	var changed []image.Rectangle
+	p.scratch = p.scratch[:0]
 	for _, r := range rects {
 		if r = r.Intersect(bounds); !r.Empty() {
-			changed = append(changed, r)
+			p.scratch = addRects(p.scratch, r)
 		}
 	}
-	if len(changed) == 0 && !p.whole {
+	if len(p.scratch) == 0 && !p.whole {
 		return
 	}
 	b := &p.bufs[p.back]
 	if !p.single {
 		other := &p.bufs[1-p.back]
-		other.stale = addRects(other.stale, changed...)
+		other.stale = addRects(other.stale, p.scratch...)
 	}
-	for _, r := range addRects(b.stale, changed...) {
+	p.blitBuf = append(p.blitBuf[:0], b.stale...)
+	p.blitBuf = addRects(p.blitBuf, p.scratch...)
+	for _, r := range p.blitBuf {
 		if r = r.Intersect(bounds); r.Empty() {
 			continue
 		}

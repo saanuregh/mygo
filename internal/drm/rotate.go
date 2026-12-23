@@ -79,6 +79,13 @@ func exactDIPs(pix int, scale float64) float64 {
 	return float64(w)
 }
 
+func pixelSlice(b []byte) []uint32 {
+	if len(b) < 4 {
+		return nil
+	}
+	return unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(b))), len(b)/4)
+}
+
 // blit copies the content pixels of r, within the content, from src into the
 // panel buffer dst, turned. It writes dst row by row, in order, which
 // write-combined memory needs.
@@ -87,25 +94,117 @@ func blit(dst []byte, dstStride int, src []byte, srcStride int, g geometry, r im
 	if p.Empty() {
 		return
 	}
-	for py := p.Min.Y; py < p.Max.Y; py++ {
-		row := dst[py*dstStride+4*p.Min.X : py*dstStride+4*p.Max.X]
-		// The source of the row's first pixel, and the step to the next.
-		var at, step int
-		switch g.rot {
-		case 90:
-			at, step = (g.panelW-1-p.Min.X)*srcStride+4*py, -srcStride
-		case 180:
-			at, step = (g.panelH-1-py)*srcStride+4*(g.panelW-1-p.Min.X), -4
-		case 270:
-			at, step = p.Min.X*srcStride+4*(g.panelH-1-py), srcStride
-		default:
-			copy(row, src[py*srcStride+4*p.Min.X:])
-			continue
+	switch g.rot {
+	case 0:
+		if p.Min.X == 0 && p.Max.X == g.panelW && dstStride == srcStride && dstStride == 4*g.panelW {
+			copy(dst[p.Min.Y*dstStride:p.Max.Y*dstStride], src[p.Min.Y*srcStride:p.Max.Y*srcStride])
+			return
 		}
-		out := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(row))), len(row)/4)
-		for i := range out {
-			out[i] = *(*uint32)(unsafe.Pointer(&src[at]))
-			at += step
+		for py := p.Min.Y; py < p.Max.Y; py++ {
+			row := dst[py*dstStride+4*p.Min.X : py*dstStride+4*p.Max.X]
+			copy(row, src[py*srcStride+4*p.Min.X:])
+		}
+	case 180:
+		blit180(pixelSlice(dst), dstStride/4, pixelSlice(src), srcStride/4, g, p)
+	case 90:
+		blit90(pixelSlice(dst), dstStride/4, pixelSlice(src), srcStride/4, g, p)
+	case 270:
+		blit270(pixelSlice(dst), dstStride/4, pixelSlice(src), srcStride/4, g, p)
+	}
+}
+
+func blit180(dst []uint32, dstStep int, src []uint32, srcStep int, g geometry, p image.Rectangle) {
+	w := p.Dx()
+	sx0 := g.panelW - p.Max.X
+	for py := p.Min.Y; py < p.Max.Y; py++ {
+		sy := g.panelH - 1 - py
+		drow := dst[py*dstStep+p.Min.X : py*dstStep+p.Max.X]
+		srow := src[sy*srcStep+sx0 : sy*srcStep+sx0+w]
+		_ = drow[w-1]
+		for i := range w {
+			drow[i] = srow[w-1-i]
+		}
+	}
+}
+
+// blit90 processes 8 destination rows per pass so each strided source row
+// yields 8 contiguous pixels from the same cache line while keeping writes to
+// the write-combined destination buffer strictly sequential.
+func blit90(dst []uint32, dstStep int, src []uint32, srcStep int, g geometry, p image.Rectangle) {
+	w := p.Dx()
+	py := p.Min.Y
+	for ; py+8 <= p.Max.Y; py += 8 {
+		d0 := dst[(py+0)*dstStep+p.Min.X : (py+0)*dstStep+p.Max.X]
+		d1 := dst[(py+1)*dstStep+p.Min.X : (py+1)*dstStep+p.Max.X]
+		d2 := dst[(py+2)*dstStep+p.Min.X : (py+2)*dstStep+p.Max.X]
+		d3 := dst[(py+3)*dstStep+p.Min.X : (py+3)*dstStep+p.Max.X]
+		d4 := dst[(py+4)*dstStep+p.Min.X : (py+4)*dstStep+p.Max.X]
+		d5 := dst[(py+5)*dstStep+p.Min.X : (py+5)*dstStep+p.Max.X]
+		d6 := dst[(py+6)*dstStep+p.Min.X : (py+6)*dstStep+p.Max.X]
+		d7 := dst[(py+7)*dstStep+p.Min.X : (py+7)*dstStep+p.Max.X]
+		_, _, _, _, _, _, _, _ = d0[w-1], d1[w-1], d2[w-1], d3[w-1], d4[w-1], d5[w-1], d6[w-1], d7[w-1]
+		at := (g.panelW-1-p.Min.X)*srcStep + py
+		_ = src[at+7]
+		_ = src[at-(w-1)*srcStep]
+		for i := range w {
+			s := (*[8]uint32)(unsafe.Pointer(&src[at]))
+			d0[i] = s[0]
+			d1[i] = s[1]
+			d2[i] = s[2]
+			d3[i] = s[3]
+			d4[i] = s[4]
+			d5[i] = s[5]
+			d6[i] = s[6]
+			d7[i] = s[7]
+			at -= srcStep
+		}
+	}
+	for ; py < p.Max.Y; py++ {
+		d0 := dst[py*dstStep+p.Min.X : py*dstStep+p.Max.X]
+		at := (g.panelW-1-p.Min.X)*srcStep + py
+		for i := range w {
+			d0[i] = src[at]
+			at -= srcStep
+		}
+	}
+}
+
+func blit270(dst []uint32, dstStep int, src []uint32, srcStep int, g geometry, p image.Rectangle) {
+	w := p.Dx()
+	py := p.Min.Y
+	for ; py+8 <= p.Max.Y; py += 8 {
+		d0 := dst[(py+0)*dstStep+p.Min.X : (py+0)*dstStep+p.Max.X]
+		d1 := dst[(py+1)*dstStep+p.Min.X : (py+1)*dstStep+p.Max.X]
+		d2 := dst[(py+2)*dstStep+p.Min.X : (py+2)*dstStep+p.Max.X]
+		d3 := dst[(py+3)*dstStep+p.Min.X : (py+3)*dstStep+p.Max.X]
+		d4 := dst[(py+4)*dstStep+p.Min.X : (py+4)*dstStep+p.Max.X]
+		d5 := dst[(py+5)*dstStep+p.Min.X : (py+5)*dstStep+p.Max.X]
+		d6 := dst[(py+6)*dstStep+p.Min.X : (py+6)*dstStep+p.Max.X]
+		d7 := dst[(py+7)*dstStep+p.Min.X : (py+7)*dstStep+p.Max.X]
+		_, _, _, _, _, _, _, _ = d0[w-1], d1[w-1], d2[w-1], d3[w-1], d4[w-1], d5[w-1], d6[w-1], d7[w-1]
+		sx := g.panelH - (py + 8)
+		at := p.Min.X*srcStep + sx
+		_ = src[at]
+		_ = src[at+(w-1)*srcStep+7]
+		for i := range w {
+			s := (*[8]uint32)(unsafe.Pointer(&src[at]))
+			d0[i] = s[7]
+			d1[i] = s[6]
+			d2[i] = s[5]
+			d3[i] = s[4]
+			d4[i] = s[3]
+			d5[i] = s[2]
+			d6[i] = s[1]
+			d7[i] = s[0]
+			at += srcStep
+		}
+	}
+	for ; py < p.Max.Y; py++ {
+		d0 := dst[py*dstStep+p.Min.X : py*dstStep+p.Max.X]
+		at := p.Min.X*srcStep + (g.panelH - 1 - py)
+		for i := range w {
+			d0[i] = src[at]
+			at += srcStep
 		}
 	}
 }
