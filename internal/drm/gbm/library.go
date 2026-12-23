@@ -90,6 +90,7 @@ type library struct {
 	framebufferTexture2D   func(target, attachment, texTarget, texture uint32, level int32)
 	checkFramebufferStatus func(target uint32) uint32
 	deleteFramebuffers     func(n int32, framebuffers *uint32)
+	invalidateFramebuffer  func(target uint32, count int32, attachments *uint32)
 	bindVertexArray        func(array uint32)
 	viewport               func(x, y, w, h int32)
 	disable                func(capability uint32)
@@ -189,6 +190,9 @@ var load = sync.OnceValues(func() (*library, error) {
 	bind(libGLES, &l.framebufferTexture2D, "glFramebufferTexture2D")
 	bind(libGLES, &l.checkFramebufferStatus, "glCheckFramebufferStatus")
 	bind(libGLES, &l.deleteFramebuffers, "glDeleteFramebuffers")
+	if sym := find(libGLES, "glInvalidateFramebuffer"); sym != 0 {
+		purego.RegisterFunc(&l.invalidateFramebuffer, sym)
+	}
 	bind(libGLES, &l.bindVertexArray, "glBindVertexArray")
 	bind(libGLES, &l.viewport, "glViewport")
 	bind(libGLES, &l.disable, "glDisable")

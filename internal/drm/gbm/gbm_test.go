@@ -110,13 +110,15 @@ func TestSoftwareRenderer(t *testing.T) {
 
 // fake is the libraries and the card of a presenter without a GPU.
 type fake struct {
-	log      []string
-	renderer []byte
-	formats  []uint32
-	front    uintptr // the next front buffer
-	fbs      uint32
-	noFB2    bool
-	swapFail bool
+	log         []string
+	renderer    []byte
+	formats     []uint32
+	front       uintptr // the next front buffer
+	fbs         uint32
+	noFB2       bool
+	swapFail    bool
+	makeCurrent int
+	invalidated int
 }
 
 // library returns functions that do nothing but what the fake watches.
@@ -161,7 +163,12 @@ func (f *fake) library() *library {
 	l.getConfigAttrib = func(_, _ uintptr, _ int32, value *int32) uint32 { *value = formatXRGB8888; return 1 }
 	l.createContext = func(_, _, _ uintptr, _ *int32) uintptr { return 5 }
 	l.createWindowSurface = func(_, _, _ uintptr, _ *int32) uintptr { return 6 }
-	l.makeCurrent = func(_, _, _, _ uintptr) uint32 { return 1 }
+	l.makeCurrent = func(_, _, _, ctx uintptr) uint32 {
+		if ctx != 0 {
+			f.makeCurrent++
+		}
+		return 1
+	}
 	l.swapBuffers = func(uintptr, uintptr) uint32 {
 		if f.swapFail {
 			return 0
@@ -177,6 +184,7 @@ func (f *fake) library() *library {
 	l.genFramebuffers = func(_ int32, out *uint32) { *out = 8 }
 	l.createProgram = func() uint32 { return 9 }
 	l.bindFramebuffer = func(_, fb uint32) { note("framebuffer %d", fb) }
+	l.invalidateFramebuffer = func(_ uint32, _ int32, _ *uint32) { f.invalidated++ }
 	l.drawArrays = func(uint32, int32, int32) { note("blit") }
 	return l
 }
@@ -274,6 +282,12 @@ func TestPresenterBuffers(t *testing.T) {
 	}
 
 	f.frame(t, p, 10)
+	if f.makeCurrent != 1 {
+		t.Errorf("makeCurrent called %d times across frames, want 1 (open only)", f.makeCurrent)
+	}
+	if f.invalidated != 0 {
+		t.Errorf("unrotated frame invalidated offscreen FBO %d times", f.invalidated)
+	}
 	f.take()
 	p.Close()
 	p.Close()
@@ -296,6 +310,12 @@ func TestPresenterRotated(t *testing.T) {
 	want := "framebuffer 8; framebuffer 0; blit; lock 10; addfb2 800×480 0x34325258 handle 110 pitch 4096"
 	if got := f.take(); got != want {
 		t.Errorf("\n got %s\nwant %s", got, want)
+	}
+	if f.makeCurrent != 1 {
+		t.Errorf("rotated makeCurrent called %d times, want 1", f.makeCurrent)
+	}
+	if f.invalidated != 1 {
+		t.Errorf("rotated frame invalidated offscreen FBO %d times, want 1", f.invalidated)
 	}
 }
 

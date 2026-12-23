@@ -76,6 +76,7 @@ type presenter struct {
 	// locked, 0 for none.
 	framebuffers   map[uintptr]uint32
 	front, pending uintptr
+	current        bool
 	drawing        bool
 }
 
@@ -214,6 +215,7 @@ func (p *presenter) makeCurrent() error {
 	if p.lib.makeCurrent(p.display, p.eglSurface, p.eglSurface, p.context) == 0 {
 		return p.eglError("cannot make the context current")
 	}
+	p.current = true
 	return nil
 }
 
@@ -230,10 +232,18 @@ func (p *presenter) Begin() error {
 		p.lib.releaseBuffer(p.gbmSurface, p.pending)
 		p.pending = 0
 	}
-	if err := p.makeCurrent(); err != nil {
-		return err
+	if !p.current {
+		if err := p.makeCurrent(); err != nil {
+			return err
+		}
 	}
 	p.lib.bindFramebuffer(glFramebuffer, p.framebufferObj) // 0 unrotated
+	if p.framebufferObj != 0 && p.lib.invalidateFramebuffer != nil {
+		// ui clears the whole target every frame; discarding the previous
+		// offscreen contents avoids a DRAM tile load on embedded GPUs.
+		att := uint32(glColorAttachment0)
+		p.lib.invalidateFramebuffer(glFramebuffer, 1, &att)
+	}
 	p.drawing = true
 	return nil
 }
@@ -319,10 +329,11 @@ func (p *presenter) Close() {
 	}
 	p.drawing = false
 	if p.display != 0 {
-		if p.eglSurface != 0 && p.makeCurrent() == nil {
+		if p.eglSurface != 0 && (p.current || p.makeCurrent() == nil) {
 			p.freeRotation()
 		}
 		p.lib.makeCurrent(p.display, 0, 0, 0)
+		p.current = false
 		if p.eglSurface != 0 {
 			p.lib.destroyEGLSurface(p.display, p.eglSurface)
 		}
