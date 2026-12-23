@@ -130,9 +130,9 @@ type Backend struct {
 	dispatchSrc  InputSource
 	dispatchEmit func(RawEvent)
 	signaled     atomic.Bool
-	quit       atomic.Bool
-	mu         sync.Mutex // guards vtRequests
-	vtRequests []bool
+	quit         atomic.Bool
+	mu           sync.Mutex // guards vtRequests
+	vtRequests   []bool
 
 	themeSource string
 	clipboard   clipboardData
