@@ -89,6 +89,9 @@ that must start instantly.
   shell, displays, dark mode, power and global shortcuts.
 - [Clipboard and drag data](data-transfer.md): multiple representations,
   file lists, custom formats, lazy providers, and clipboard persistence.
+- [Embedded Linux (DRM/KMS)](embedded.md): running native UI directly on
+  Linux DRM/KMS with `libinput`/`evdev`, CPU dumb buffers or GBM/EGL
+  OpenGL ES 3.0, touch gestures, and static `-tags mygo_drm` builds.
 - [Building and distributing](distribution.md): packaged apps for macOS,
   Windows and Linux, signing, installers and disk images.
 - [Auto-updates](updates.md): signed updates from GitHub releases, an S3
@@ -151,7 +154,8 @@ Apps run on:
 | Platform | Windows with web pages need | Windows of native UI need |
 |---|---|---|
 | macOS 12 or later | nothing: WKWebView is part of macOS | nothing: they draw with Metal |
-| Linux (x64, arm64) | GTK 3 and WebKitGTK 4.1 (or 4.0): `libwebkit2gtk-4.1-0` on Debian and Ubuntu, `webkit2gtk4.1` on Fedora | GTK 3 alone |
+| Linux (x64, arm64) | GTK 3 and WebKitGTK 4.1 (or 4.0): `libwebkit2gtk-4.1-0` on Debian and Ubuntu, `webkit2gtk4.1` on Fedora | GTK 3 for desktop windows, or nothing with direct [DRM/KMS](embedded.md) (`-tags mygo_drm` for static builds) |
+| Linux (`arm`, `386`, `riscv64`, `loong64`) | unsupported | nothing: direct pure-Go [DRM/KMS](embedded.md) |
 | Windows 10 and 11 (x64, arm64) | the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which Windows 11 includes | nothing: they draw with Direct3D 11 |
 
 An app whose windows all show native UI needs neither WebKitGTK nor the

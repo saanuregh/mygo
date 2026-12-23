@@ -58,11 +58,14 @@ framework safely. Read it before changing anything under `internal/`.
 ├── events.go           listener lists and the Preventable event types
 ├── single_instance.go  RequestSingleInstanceLock over a Unix socket
 ├── dev.go signal_*.go  IsDev, the `mygo dev` ready signal, quitting on SIGINT/SIGTERM
-├── backend_*.go        picks the backend per GOOS
+├── backend_*.go        picks the backend per GOOS (and Linux GTK vs DRM/KMS)
+├── display.go          LinuxDisplay options and display-server auto-detection
 ├── internal/
 │   ├── platform/       the contract every backend implements
 │   ├── darwin/         macOS: AppKit + WKWebView through the Objective-C runtime
 │   ├── linux/          Linux: GTK 3 + WebKitGTK through dlopen
+│   ├── drm/            Linux: pure-Go DRM/KMS + evdev + VT + epoll, with optional
+│   │                   purego subpackages libinput/ and gbm/ (EGL + GLES 3.0)
 │   ├── windows/        Windows: Win32 + WebView2 through syscall and COM
 │   ├── unsupported/    stub for other platforms
 │   ├── fake/           in-memory backend for unit tests
@@ -2004,7 +2007,31 @@ either.
     attributes, pointed at each batch's first since OpenGL ES 3.0 has no
     base instance. The area's `create-context` asks GDK for OpenGL 3.3,
     else OpenGL ES 3.0, as GPUs with OpenGL ES alone have, and so does
-    the probe below (`glContext`).
+    the probe below (`glContext`). Without `libepoxy.so.0` (minimal
+    embedded Linux), `internal/gpu/gl` falls back to loading
+    `libGLESv2.so.2` + `libEGL.so.1` (`eglGetProcAddress` and
+    `eglGetCurrentContext`), parsing `GL_VERSION` and `glGetStringi`
+    directly.
+
+- **Embedded Linux (DRM/KMS, `internal/drm`).** On Linux without a display
+  server (`DISPLAY`, `WAYLAND_DISPLAY`, `WAYLAND_SOCKET`, `GDK_BACKEND`,
+  and `$XDG_RUNTIME_DIR/wayland-0` all absent), or when requested via
+  `App.SetLinuxDisplay` / `MYGO_BACKEND=drm`, `backend_linux.go` switches
+  during `Init` to `internal/drm`, which renders native UI windows
+  (`WindowOptions.Content`) directly to `/dev/dri/card*` with an `epoll`
+  loop (`eventfd`, DRM flip events, input, inotify). `internal/drm` is
+  pure Go and never imports `purego`; optional `internal/drm/libinput`
+  (`libinput.so.10`, 2 static callbacks) and `internal/drm/gbm` (`libgbm`
+  + `libEGL` + GLES 3.0, offscreen FBO rotated quad at 90°/180°/270°) are
+  injected only by `backend_linux.go`. Building with `-tags mygo_drm` (or
+  for `linux/arm`, `386`, `riscv64`, `loong64`) omits GTK, Pango, and
+  `purego` entirely for 100% static `CGO_ENABLED=0` binaries. DRM windows
+  always use the pure-Go text engine (`internal/text/gotext*.go`, built on
+  `go-text/typesetting` + `internal/vec`, which also serves as the Linux
+  fallback when Pango/Cairo are unavailable), touch gestures and inertial
+  fling (`ui/touch.go`), and in-window drawn fallback overlay menus when
+  native popups are unavailable (`platform.NoNativeMenusSurface`). See
+  [Embedded Linux](embedded.md).
 
   Linux draws with OpenGL only where it runs on a GPU. A GL context loads
   Mesa for good: some 50 MB of libraries (LLVM, which distributions' Mesa
