@@ -20,7 +20,8 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 		return true
 	}
 	switch ev.Kind {
-	case platform.PointerMove, platform.PointerDown, platform.PointerUp, platform.PointerScroll:
+	case platform.PointerMove, platform.PointerDown, platform.PointerUp, platform.PointerScroll,
+		platform.TouchDown, platform.TouchMove, platform.TouchUp:
 		rt.mods = Modifiers(ev.Mods)
 	}
 	switch ev.Kind {
@@ -29,6 +30,7 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 	case platform.SurfaceResize:
 		rt.requestFrame()
 	case platform.SurfaceShown:
+		rt.stopFling()
 		if rt.held {
 			// What moves goes on from where the time puts it.
 			rt.held = false
@@ -37,8 +39,9 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 	case platform.PointerMove:
 		rt.pointerMove(x, y)
 	case platform.PointerDown:
+		rt.stopFling()
 		rt.pointerMove(x, y)
-		rt.pointerDown(x, y, ev.Button, Modifiers(ev.Mods), ev.Clicks)
+		rt.pointerDown(x, y, ev.Button, Modifiers(ev.Mods), ev.Clicks, 0)
 	case platform.PointerUp:
 		rt.pointerMove(x, y)
 		rt.pointerUp(ev.Button, ev.Clicks)
@@ -50,7 +53,16 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 			// The elements around the one pressed hover no more.
 			rt.requestFrame()
 		}
+	case platform.TouchDown:
+		rt.touchDown(ev)
+	case platform.TouchMove:
+		rt.touchMove(ev)
+	case platform.TouchUp:
+		rt.touchUp(ev)
+	case platform.TouchCancel:
+		rt.touchCancel(ev)
 	case platform.PointerScroll:
+		rt.stopFling()
 		rt.pointerMove(x, y)
 		rt.scroll(float32(ev.DX), float32(ev.DY), Modifiers(ev.Mods), ev.Precise)
 	case platform.KeyPressed:
@@ -64,8 +76,14 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 			rt.deliver(h, InputEvent{Kind: InputKeyUp, Key: Key(ev.Key), Mods: Modifiers(ev.Mods)})
 		}
 	case platform.TextInput:
+		if rt.menu.drawn != nil {
+			break // the menu has the keyboard
+		}
 		rt.editEvent(rt.replaced(editEvent{kind: editInsert, text: ev.Text}, ev))
 	case platform.TextComposition:
+		if rt.menu.drawn != nil {
+			break
+		}
 		rt.editEvent(rt.replaced(editEvent{kind: editCompose, text: ev.Text, caret: ev.Caret}, ev))
 	case platform.SurfaceCommand:
 		rt.editEvent(editEvent{kind: editCommand, text: ev.Text})
@@ -76,6 +94,7 @@ func (rt *engine) event(ev platform.SurfaceEvent) (taken bool) {
 	case platform.SurfaceBlur:
 		rt.windowFocused = false
 		rt.selection.dragging = false
+		rt.touch, rt.menu.drawn = touchState{}, nil
 		// Keys let go of elsewhere never come back up here.
 		rt.modsChanged(0)
 		if p := rt.pressed; p != nil {
@@ -191,7 +210,9 @@ func (rt *engine) pointerMove(x, y float32) {
 		} else {
 			rt.pressMove(rt.pointerX, rt.pointerY, x, y)
 		}
-		rt.dragMove(x, y)
+		if !rt.touch.holdsDrag() {
+			rt.dragMove(x, y)
+		}
 	}
 	moved := x != rt.pointerX || y != rt.pointerY
 	rt.pointerX, rt.pointerY, rt.pointerIn = x, y, true
@@ -231,7 +252,17 @@ func (rt *engine) pointerMove(x, y float32) {
 
 const interactive = flagClickable | flagFocusable | flagEditable | flagSelectable | flagDragWindow | flagDraggable | flagTrackPointer
 
-func (rt *engine) pointerDown(x, y float32, button int, mods Modifiers, count int) {
+// pressOptions say how a press differs from the mouse's.
+type pressOptions uint8
+
+const (
+	// pressSkipScrollbars leaves scroll bars alone.
+	pressSkipScrollbars pressOptions = 1 << iota
+	// pressSkipHandler presses what a HandleInput element left already.
+	pressSkipHandler
+)
+
+func (rt *engine) pointerDown(x, y float32, button int, mods Modifiers, count int, opts pressOptions) {
 	chain := rt.hitChain(x, y)
 	rt.setHover(chain)
 	if len(chain) > 0 {
@@ -239,43 +270,18 @@ func (rt *engine) pointerDown(x, y float32, button int, mods Modifiers, count in
 	} else {
 		rt.downs = append(rt.downs, 0)
 	}
-	if button == 0 && rt.scrollbarPress(chain, x, y) {
+	if button == 0 && opts&pressSkipScrollbars == 0 && rt.scrollbarPress(chain, x, y) {
 		return
 	}
-	var target, focus *state
+	var target *state
 	for _, id := range chain {
-		s := rt.states[id]
-		if s == nil {
-			continue
-		}
-		if target == nil && s.flags&interactive != 0 {
+		if s := rt.states[id]; s != nil && s.flags&interactive != 0 {
 			target = s
-		}
-		if focus == nil && s.flags&(flagFocusable|flagEditable|flagSelectable) != 0 && s.flags&flagDisabled == 0 {
-			focus = s
+			break
 		}
 	}
-	keep := slices.ContainsFunc(chain, func(id uint64) bool {
-		s := rt.states[id]
-		return s != nil && s.flags&flagKeepFocus != 0
-	})
-	if button == 0 && !keep {
-		newFocus := uint64(0)
-		if focus != nil {
-			newFocus = focus.id
-		}
-		if newFocus != rt.focused {
-			rt.focused = newFocus
-			rt.focusVisible = false
-			rt.blinkStart = time.Now()
-		}
-	}
-	if h := rt.handler(chain); h != nil && rt.deliver(h, InputEvent{Kind: InputPointerDown, Button: button, Mods: mods, Clicks: max(count, 1)}) {
-		// It takes the moves and the release.
-		rt.pressed, rt.pressButton = h, button
-		h.pressed = true
-		h.pressPending = true
-		h.pressX, h.pressY = x-h.x, y-h.y
+	rt.pressFocus(chain, button)
+	if h := rt.handler(chain); h != nil && opts&pressSkipHandler == 0 && rt.pressHandler(h, x, y, button, mods, count) {
 		return
 	}
 	if button == 1 && rt.menuPress(chain, x, y) {
@@ -292,7 +298,7 @@ func (rt *engine) pointerDown(x, y float32, button int, mods Modifiers, count in
 		return
 	}
 	// Count quick successive presses at the same place.
-	now := time.Now()
+	now := rt.now()
 	clicks := 1
 	lp := &rt.lastPress
 	if lp.id == target.id && now.Sub(lp.at) < 500*time.Millisecond && abs32(x-lp.x) < 5 && abs32(y-lp.y) < 5 {
@@ -321,6 +327,47 @@ func (rt *engine) pointerDown(x, y float32, button int, mods Modifiers, count in
 	if clicks == 2 && button == 0 {
 		target.doubleClicks++
 	}
+}
+
+// pressFocus moves the focus to where the pointer goes down, as the
+// primary button does.
+func (rt *engine) pressFocus(chain []uint64, button int) {
+	var focus *state
+	for _, id := range chain {
+		if s := rt.states[id]; s != nil && s.flags&(flagFocusable|flagEditable|flagSelectable) != 0 && s.flags&flagDisabled == 0 {
+			focus = s
+			break
+		}
+	}
+	keep := slices.ContainsFunc(chain, func(id uint64) bool {
+		s := rt.states[id]
+		return s != nil && s.flags&flagKeepFocus != 0
+	})
+	if button == 0 && !keep {
+		newFocus := uint64(0)
+		if focus != nil {
+			newFocus = focus.id
+		}
+		if newFocus != rt.focused {
+			rt.focused = newFocus
+			rt.focusVisible = false
+			rt.blinkStart = time.Now()
+		}
+	}
+}
+
+// pressHandler gives the press to h, a HandleInput element, and reports
+// whether it took it.
+func (rt *engine) pressHandler(h *state, x, y float32, button int, mods Modifiers, count int) bool {
+	if !rt.deliver(h, InputEvent{Kind: InputPointerDown, Button: button, Mods: mods, Clicks: max(count, 1)}) {
+		return false
+	}
+	// It takes the moves and the release.
+	rt.pressed, rt.pressButton = h, button
+	h.pressed = true
+	h.pressPending = true
+	h.pressX, h.pressY = x-h.x, y-h.y
+	return true
 }
 
 func (rt *engine) pointerUp(button, clicks int) {
@@ -450,6 +497,7 @@ func (rt *engine) scrollKey(mods Modifiers, key Key) bool {
 	default:
 		return false
 	}
+	rt.stopFling()
 	scroller := func(id uint64) bool {
 		s := rt.states[id]
 		return s != nil && s.flags&(flagScrollX|flagScrollY) != 0
@@ -522,6 +570,9 @@ func (rt *engine) keyDown(mods Modifiers, key Key, repeat bool) bool {
 	if rt.inspectKey(mods, key) {
 		return true
 	}
+	if rt.drawnMenuKey(mods, key) {
+		return false
+	}
 	k := keyEvent{mods, key}
 	if key == KeyEscape && mods == 0 && rt.dragCancel() {
 		return true
@@ -546,7 +597,7 @@ func (rt *engine) keyDown(mods Modifiers, key Key, repeat bool) bool {
 	if s := rt.states[rt.focused]; s != nil && s.flags&flagTypeSelect != 0 && !rt.claimed(k) {
 		// The first letters of a row of a list: they add up while typed
 		// quickly enough, with spaces once the first came.
-		now := time.Now()
+		now := rt.now()
 		if now.Sub(s.typedAt) >= typePause {
 			s.typed = ""
 		}

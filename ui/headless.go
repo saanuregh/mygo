@@ -5,6 +5,7 @@ import (
 	"image"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/raster"
@@ -39,6 +40,8 @@ type headless struct {
 	menu   *platform.Menu
 	menuAt [2]float32
 	chosen func(id int)
+	// noMenus has the window draw its menus, as where the system has none.
+	noMenus bool
 	// hz is the display's refresh rate; hidden tells that nothing of the
 	// window shows.
 	hz     float32
@@ -104,6 +107,7 @@ func (h *headless) keepAccess(t *platform.AccessTree) {
 	h.access, h.told = t, append(h.told, t.Announcements...)
 }
 
+func (h *headless) nativeMenus() bool { return !h.noMenus }
 func (h *headless) popupMenu(m *platform.Menu, x, y float32, chosen func(int)) {
 	h.menu, h.menuAt, h.chosen = m, [2]float32{x, y}, chosen
 }
@@ -126,6 +130,9 @@ func coreRender(view func(c *context), width, height int, scale float32) *image.
 type Tester struct {
 	rt *engine
 	h  *headless
+	// now is the time of the frames once a touch was made, which the
+	// touches move on, and epoch the start of their device's clock.
+	now, epoch time.Time
 }
 
 // NewTester starts testing view in a window of width×height DIPs. Two
@@ -341,6 +348,95 @@ func (t *Tester) ChooseMenuItem(path ...string) error {
 
 // CloseMenu closes the context menu shown without choosing an item.
 func (t *Tester) CloseMenu() { t.h.menu, t.h.chosen = nil, nil }
+
+// SetNoNativeMenus has the window draw its menus, as on a system that shows
+// none. Their items show as elements, which Click and Tap choose, rather
+// than in Menu.
+func (t *Tester) SetNoNativeMenus(on bool) { t.h.noMenus = on }
+
+// touchStep is the time between the frames of a touch.
+const touchStep = 16 * time.Millisecond
+
+// Tap touches the center of the element showing text or labeled s, and
+// lifts.
+//
+// Touches take the Tester's time from the clock: from the first on, it
+// moves only as touches are made.
+func (t *Tester) Tap(s string) error {
+	r, ok := t.Find(s)
+	if !ok {
+		return fmt.Errorf("ui: no element shows %q", s)
+	}
+	t.TapAt(r.X+r.W/2, r.Y+r.H/2)
+	return nil
+}
+
+// TapAt touches (x, y), in DIPs, and lifts.
+func (t *Tester) TapAt(x, y float32) {
+	t.touch(platform.TouchDown, x, y)
+	t.advance(touchStep)
+	t.touch(platform.TouchUp, x, y)
+	t.finishTouch()
+}
+
+// LongPress touches the center of the element showing text or labeled s,
+// holds there, as for a context menu, and lifts.
+func (t *Tester) LongPress(s string) error {
+	r, ok := t.Find(s)
+	if !ok {
+		return fmt.Errorf("ui: no element shows %q", s)
+	}
+	x, y := r.X+r.W/2, r.Y+r.H/2
+	t.touch(platform.TouchDown, x, y)
+	for held := time.Duration(0); held <= longPressDelay; held += touchStep {
+		t.advance(touchStep)
+	}
+	t.touch(platform.TouchUp, x, y)
+	t.finishTouch()
+	return nil
+}
+
+// Swipe moves a finger from (x0, y0) to (x1, y1) in d, in DIPs, and lifts it
+// as it moves, which flings what scrolls; it returns once the fling ran out.
+func (t *Tester) Swipe(x0, y0, x1, y1 float32, d time.Duration) {
+	t.touch(platform.TouchDown, x0, y0)
+	n := max(1, int((d+touchStep-1)/touchStep))
+	for i := 1; i <= n; i++ {
+		t.advance(d*time.Duration(i)/time.Duration(n) - d*time.Duration(i-1)/time.Duration(n))
+		at := float32(i) / float32(n)
+		t.touch(platform.TouchMove, x0+(x1-x0)*at, y0+(y1-y0)*at)
+	}
+	t.touch(platform.TouchUp, x1, y1)
+	t.finishTouch()
+}
+
+func (t *Tester) useClock() {
+	if t.now.IsZero() {
+		t.now = t.rt.now()
+		t.epoch = t.now.Add(-time.Second)
+		t.rt.clock = func() time.Time { return t.now }
+	}
+}
+
+func (t *Tester) touch(kind platform.SurfaceEventKind, x, y float32) {
+	t.useClock()
+	t.send(platform.SurfaceEvent{Kind: kind, Touch: 1, X: float64(x), Y: float64(y), Time: t.now.Sub(t.epoch)})
+}
+
+// advance moves the time on by d and draws a frame.
+func (t *Tester) advance(d time.Duration) {
+	t.useClock()
+	t.now = t.now.Add(d)
+	t.rt.runFrame()
+}
+
+// finishTouch lets the fling the lift started run out.
+func (t *Tester) finishTouch() {
+	for i := 0; i < 1000 && t.rt.fling.active; i++ {
+		t.advance(touchStep)
+	}
+	t.settle()
+}
 
 // Press presses (x, y) without releasing; Release releases it.
 func (t *Tester) Press(x, y float32) {

@@ -292,6 +292,8 @@ func coreRangeSlider(c *context, low, high *float64, lo, hi, step float64) *node
 	e.widget = "RangeSlider"
 	// Pressed, not clicked: no button to assistive technology.
 	e.flags |= flagDraggable | flagHover
+	// A touch drags it across, as a slider.
+	coreLocal(e, sliderKey{}, func() sliderSettings { return sliderSettings{} })
 	ticks := tickCount(lo, hi, step)
 	if ticks > 0 {
 		e.Height(t.Space(7))
@@ -330,6 +332,7 @@ func coreRangeSlider(c *context, low, high *float64, lo, hi, step float64) *node
 			knob.inset[3] = percent(frac * 100)
 			knob.Margin(0, 0, 0, -frac*kw)
 			knob.flags |= flagDraggable | flagHover
+			coreLocal(knob, sliderKey{}, func() sliderSettings { return sliderSettings{} })
 			knob.hasRange, knob.accRange, knob.accStep = true, [3]float64{lo, hi, *v}, keyStep
 			// Named after the slider, as "Price minimum".
 			knob.label, knob.nameFrom, knob.nameJoin = []string{"minimum", "maximum"}[k], e, true

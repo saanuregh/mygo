@@ -45,6 +45,9 @@ type host interface {
 	// popupMenu shows a context menu at (x, y) after the event being
 	// handled; chosen receives the ID of the item chosen.
 	popupMenu(m *platform.Menu, x, y float32, chosen func(id int))
+	// nativeMenus reports whether popupMenu shows menus; without it, the
+	// window draws them.
+	nativeMenus() bool
 }
 
 // engine runs the user interface of one window: it builds frames with
@@ -150,8 +153,12 @@ type engine struct {
 	focused     uint64
 	// texts are selectable paragraphs in build order; selection spans those
 	// of one Selectable container (textselection.go).
-	texts         []*state
-	selection     textSelection
+	texts     []*state
+	selection textSelection
+	// touch is the finger acting on the window, and fling the scroll going
+	// on after one lifted (touch.go).
+	touch         touchState
+	fling         flingState
 	focusVisible  bool
 	windowFocused bool
 	keys          []keyEvent
@@ -357,6 +364,8 @@ func (rt *engine) runFrame() {
 		rt.dragScroll()
 	}
 	rt.scrollTextSelection()
+	rt.touchTick(now)
+	rt.advanceFling(now)
 
 	if rt.exitsBuilt {
 		// The last frame's elements stay as they are while this one builds,
@@ -376,6 +385,7 @@ func (rt *engine) runFrame() {
 		rt.c.reset(now, appW, h)
 		rt.view(&rt.c)
 		rt.buildToasts(&rt.c)
+		rt.buildDrawnMenu(&rt.c)
 		if ov := rt.c.overlay; ov != nil {
 			rt.c.root.add(ov)
 		}
@@ -392,6 +402,8 @@ func (rt *engine) runFrame() {
 		rt.prepareSelectable(rt.c.root)
 		rt.resolveMenu()
 		rt.endPass()
+		// After the pass forgot the last choice, for the next to report.
+		rt.chooseDrawn()
 		if !rt.consumed {
 			break
 		}
@@ -402,7 +414,9 @@ func (rt *engine) runFrame() {
 	rt.stats.lap(phaseBuild)
 	rt.insp.lap(0)
 	root := rt.c.root
+	rt.checkFling()
 	layoutTree(root, appW, h)
+	rt.checkFling()
 	rt.commit(root, w, h)
 	rt.commitFocusBindings()
 	clear(rt.texts)
@@ -446,6 +460,7 @@ func (rt *engine) runFrame() {
 	rt.c.finish()
 	clear(rt.byID)
 	rt.stats.end(rt)
+	rt.finishTap()
 }
 
 // now returns the time, which tests set (clock).
